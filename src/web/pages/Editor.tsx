@@ -1047,7 +1047,7 @@ function Closed({
           <p>Your last changes were not saved. Download your copy before you go on.</p>
           {unsaved.map((f) => (
             <Button key={f.id} onPress={() => download(f)}>
-              Download {baseName(f.path)}
+              Download {f.path}
             </Button>
           ))}
         </div>
