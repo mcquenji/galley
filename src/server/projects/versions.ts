@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import {
+  addedBytes,
   fileText,
   listFiles,
   type Manifest,
+  type ManifestFile,
   mainFile,
   metaMap,
   setText,
@@ -194,16 +196,17 @@ export class Versions {
         throw new UserError(409, "Others are typing right now. Try again in a moment.");
     }
     const current = new Map(listFiles(room.doc).map((f) => [f.path, f]));
-    const added = Object.entries(v.manifest.files).reduce(
-      (n, [, f]) => n + (f.kind === "text" ? (f.size ?? 0) : 0),
-      0,
-    );
+    const textOf = (f: ManifestFile) =>
+      new TextDecoder("utf-8", { ignoreBOM: true }).decode(texts.get(f.hash ?? ""));
+    let added = 0;
+    for (const [path, f] of Object.entries(v.manifest.files))
+      if (f.kind === "text") added += addedBytes(room.text(current.get(path)?.id ?? ""), textOf(f));
     room.edit(
       new Edit(by),
       (files) => {
         for (const [path, f] of Object.entries(v.manifest.files)) {
           const now = current.get(path);
-          const text = f.kind === "text" ? new TextDecoder().decode(texts.get(f.hash ?? "")) : "";
+          const text = f.kind === "text" ? textOf(f) : "";
           if (now && now.kind === f.kind) {
             current.delete(path);
             if (f.kind === "text") {

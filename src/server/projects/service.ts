@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import {
+  addedBytes,
   cleanPath,
   extension,
   type FileEntry,
@@ -610,7 +611,7 @@ export class Projects {
           files.set(id, newEntry(path, content));
         }
       },
-      content.kind === "text" ? data.length : 0,
+      content.kind === "text" ? addedBytes(room.text(existing?.id ?? ""), content.text) : 0,
     );
     return { id, path };
   }

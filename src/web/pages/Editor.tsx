@@ -318,7 +318,13 @@ function Editor({ session }: { session: Session }) {
   const warnings = diagnostics.length - errors;
   const openPeer = (p: Peer) => p.file && open(p.file);
 
-  if (state.closed) return <Closed reason={state.closed} />;
+  if (state.closed)
+    return (
+      <Closed
+        reason={state.closed}
+        save={state.unsent && file?.kind === "text" ? () => actions.download(file) : null}
+      />
+    );
 
   const tree = (
     <div className="flex h-full flex-col gap-3 overflow-y-auto bg-surface p-2">
@@ -1017,12 +1023,19 @@ function RenameDialog({ id, name, onClose }: { id: string; name: string; onClose
   );
 }
 
-function Closed({ reason }: { reason: string }) {
+/** `save`: downloads the open file, if its last changes did not make it. */
+function Closed({ reason, save }: { reason: string; save: (() => void) | null }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
       <Register state="error" className="size-10" />
       <h1 className="text-2xl font-extrabold tracking-[-0.02em]">This document was closed</h1>
       <p className="text-muted">{reason}</p>
+      {save && (
+        <p role="alert" className="flex flex-col items-start gap-3 bg-yellow-tint p-4 text-yellow">
+          Your last changes were not saved. Download your copy of the open file before you go on.
+          <Button onPress={save}>Download my copy</Button>
+        </p>
+      )}
       <div className="flex gap-2">
         <Button look="primary" onPress={() => window.location.reload()}>
           Open it again

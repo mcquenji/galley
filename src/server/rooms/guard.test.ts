@@ -76,4 +76,8 @@ test("tells new text from what is there already", () => {
   expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
   expect(guard.isNews(send((d) => text(d).insert(0, "x")))).toBe(true);
   expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
+  const late = send((d) => text(d).insert(0, "y"));
+  doc.on("update", (u: Uint8Array) => guard.follow(u));
+  filesMap(doc).delete("a");
+  expect(guard.isNews(late)).toBe(true);
 });

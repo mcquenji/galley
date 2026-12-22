@@ -146,11 +146,12 @@ export class Exports {
       room.id,
       Object.values(files).flatMap((f) => (f.kind === "text" && f.hash ? [f.hash] : [])),
     );
+    const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
     const out = new Map<string, DiskFile>();
     for (const [p, f] of Object.entries(files))
       if (f.kind === "folder") out.set(p, { kind: "folder" });
       else if (f.kind === "blob") out.set(p, { kind: "blob", hash: f.hash ?? "" });
-      else out.set(p, { kind: "text", text: new TextDecoder().decode(texts.get(f.hash ?? "")) });
+      else out.set(p, { kind: "text", text: utf8.decode(texts.get(f.hash ?? "")) });
     return { main, files: out };
   }
 

@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { extension, listFiles, mainFile, setText } from "../../shared/doc.js";
+import { addedBytes, extension, listFiles, mainFile, setText } from "../../shared/doc.js";
 import type { ProjectSummary } from "../../shared/protocol.js";
 import type { Deps } from "../api.js";
 import type { AgentScope } from "../auth/scopes.js";
@@ -457,7 +457,7 @@ export function buildMcpServer(ctx: McpContext) {
         }
         const { file, text: t } = textFile(room, p);
         const next = normalizeText(content);
-        room.edit(new Edit(ctx.actor), () => setText(t, next), Buffer.byteLength(next));
+        room.edit(new Edit(ctx.actor), () => setText(t, next), addedBytes(t, next));
         return text(`Replaced the content of ${file.path}.`);
       }),
   );

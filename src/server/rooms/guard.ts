@@ -57,7 +57,10 @@ export class Guard {
     const waiting = this.copy.store.pendingStructs;
     let news = false;
     const readable = this.attempt(update, (t) => {
-      news ||= t.changed.size > 0;
+      // Not `changed`: that leaves out what is written into deleted files.
+      const known = t.beforeState;
+      news ||= t.deleteSet.clients.size > 0;
+      for (const [client, clock] of t.afterState) news ||= clock > (known.get(client) ?? 0);
     });
     if (readable && !news && this.copy.store.pendingStructs === waiting) return false;
     this.reset();

@@ -129,6 +129,10 @@ export function setText(text: Y.Text, next: string) {
   if (d.insert) text.insert(d.from, d.insert);
 }
 
+/** How many bytes `setText` would insert. */
+export const addedBytes = (text: Y.Text | null | undefined, next: string) =>
+  new TextEncoder().encode(text ? singleDiff(text.toString(), next)?.insert : next).length;
+
 /** The one region in which two texts differ. */
 export function singleDiff(a: string, b: string) {
   if (a === b) return null;
