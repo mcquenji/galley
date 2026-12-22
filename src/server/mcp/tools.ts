@@ -427,12 +427,13 @@ export function buildMcpServer(ctx: McpContext) {
           );
         if (before.length + at.length * (next.length - old.length) > MAX_TEXT)
           return fail("Text files can be up to 2 MB.");
-        room.edit(new Edit(ctx.actor), () => {
+        const change = () => {
           for (const i of at.toReversed()) {
             t.delete(i, old.length);
             t.insert(i, next);
           }
-        });
+        };
+        room.edit(new Edit(ctx.actor), change, at.length * Buffer.byteLength(next));
         return text(`Edited ${file.path} (${at.length} ${at.length === 1 ? "place" : "places"}).`);
       }),
   );
@@ -455,7 +456,8 @@ export function buildMcpServer(ctx: McpContext) {
           return text(`Created ${p}.`);
         }
         const { file, text: t } = textFile(room, p);
-        room.edit(new Edit(ctx.actor), () => setText(t, normalizeText(content)));
+        const next = normalizeText(content);
+        room.edit(new Edit(ctx.actor), () => setText(t, next), Buffer.byteLength(next));
         return text(`Replaced the content of ${file.path}.`);
       }),
   );

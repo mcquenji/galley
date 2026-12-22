@@ -154,6 +154,46 @@ describe("editing together", () => {
     b.ws.close();
   });
 
+  test("text from someone who may only view by now is not confirmed", async () => {
+    const id = await create({ "main.typ": "x" });
+    const dan = await s.user("Dan");
+    await ada.json("PUT", `/projects/${id}/members/${dan.id}`, { role: "viewer" });
+    const d = await openEditor(s, dan.cookie, id);
+    expect((await d.request("sync", null)).error).toBeUndefined();
+    textOf(d.doc, "main.typ").text.insert(0, "written offline");
+    expect((await d.request("sync", null)).error).toBeTruthy();
+    d.ws.close();
+  });
+
+  test("a new file is stored even if someone types right after", async () => {
+    const id = await create({ "main.typ": "x" });
+    const a = await openEditor(s, ada.cookie, id);
+    await ada.json("POST", `/projects/${id}/files`, { path: "neu.typ", text: "" });
+    textOf(a.doc, "main.typ").text.insert(0, "y");
+    await until(
+      async () => {
+        const [p] = await s.db.select().from(project).where(eq(project.id, id));
+        const doc = new Y.Doc();
+        if (p) Y.applyUpdate(doc, p.state);
+        return listFiles(doc).some((f) => f.path === "neu.typ");
+      },
+      "the new file",
+      900,
+    );
+    a.ws.close();
+  });
+
+  test("of two uploads at once, none overwrites the other unseen", async () => {
+    const id = await create({ "main.typ": "x", "a.png": "\u0001" });
+    const by = { userId: ada.id, label: "Ada" };
+    const put = (n: number) =>
+      s.deps.rooms.use(id, (r) =>
+        s.deps.projects.upload(r, by, "a.png", new Uint8Array(100_000).fill(n)),
+      );
+    const done = await Promise.allSettled([put(1), put(2)]);
+    expect(done.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+
   test("signing out ends open editors", async () => {
     const id = await create({ "main.typ": "x" });
     const cid = await s.user("Cid");
@@ -261,6 +301,20 @@ describe("exports", () => {
     const err = await ada.api("GET", `/projects/${bad}/export?format=pdf`);
     expect(err.status).toBe(422);
     expect(((await err.json()) as { error: string }).error).toContain("main.typ:1");
+  });
+});
+
+describe("documents", () => {
+  test("cannot read outside their project", async () => {
+    for (const p of ["../../../../../../../../etc/passwd", "/etc/passwd", "/../../etc/passwd"]) {
+      const id = await create({ "main.typ": `#read("${p}")` });
+      const res = await ada.api("GET", `/projects/${id}/export?format=pdf`);
+      expect(res.status).toBe(422);
+      const a = await openEditor(s, ada.cookie, id);
+      const { items } = await a.event("diagnostics", (e) => e.items.length > 0);
+      expect(items[0]?.message).toMatch(/not found|outside|access denied|escape/);
+      a.ws.close();
+    }
   });
 });
 

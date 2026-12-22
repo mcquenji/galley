@@ -194,33 +194,41 @@ export class Versions {
         throw new UserError(409, "Others are typing right now. Try again in a moment.");
     }
     const current = new Map(listFiles(room.doc).map((f) => [f.path, f]));
-    room.edit(new Edit(by), (files) => {
-      for (const [path, f] of Object.entries(v.manifest.files)) {
-        const now = current.get(path);
-        const text = f.kind === "text" ? new TextDecoder().decode(texts.get(f.hash ?? "")) : "";
-        if (now && now.kind === f.kind) {
-          current.delete(path);
-          if (f.kind === "text") {
-            const t = room.text(now.id);
-            if (t) setText(t, text);
-          } else if (f.kind === "blob") {
-            files.get(now.id)?.set("hash", f.hash);
-            files.get(now.id)?.set("size", f.size);
+    const added = Object.entries(v.manifest.files).reduce(
+      (n, [, f]) => n + (f.kind === "text" ? (f.size ?? 0) : 0),
+      0,
+    );
+    room.edit(
+      new Edit(by),
+      (files) => {
+        for (const [path, f] of Object.entries(v.manifest.files)) {
+          const now = current.get(path);
+          const text = f.kind === "text" ? new TextDecoder().decode(texts.get(f.hash ?? "")) : "";
+          if (now && now.kind === f.kind) {
+            current.delete(path);
+            if (f.kind === "text") {
+              const t = room.text(now.id);
+              if (t) setText(t, text);
+            } else if (f.kind === "blob") {
+              files.get(now.id)?.set("hash", f.hash);
+              files.get(now.id)?.set("size", f.size);
+            }
+            continue;
           }
-          continue;
+          if (f.kind === "text") files.set(randomUUID(), newEntry(path, { kind: "text", text }));
+          else if (f.kind === "folder") files.set(randomUUID(), newEntry(path, { kind: "folder" }));
+          else
+            files.set(
+              randomUUID(),
+              newEntry(path, { kind: "ref", hash: f.hash ?? "", size: f.size ?? 0 }),
+            );
         }
-        if (f.kind === "text") files.set(randomUUID(), newEntry(path, { kind: "text", text }));
-        else if (f.kind === "folder") files.set(randomUUID(), newEntry(path, { kind: "folder" }));
-        else
-          files.set(
-            randomUUID(),
-            newEntry(path, { kind: "ref", hash: f.hash ?? "", size: f.size ?? 0 }),
-          );
-      }
-      for (const f of current.values()) files.delete(f.id);
-      const main = listFiles(room.doc).find((f) => f.path === v.manifest.main);
-      if (main) metaMap(room.doc).set("main", main.id);
-    });
+        for (const f of current.values()) files.delete(f.id);
+        const main = listFiles(room.doc).find((f) => f.path === v.manifest.main);
+        if (main) metaMap(room.doc).set("main", main.id);
+      },
+      added,
+    );
     const when = v.createdAt.slice(0, 16).replace("T", " ");
     return this.create(room, "restore", `Restored: ${v.name ?? `${when} UTC`}`, by.label);
   }

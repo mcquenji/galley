@@ -66,7 +66,7 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
     rooms,
     projects,
     versions,
-    exports: new Exports(typst, projects, versions),
+    exports: new Exports(typst, versions),
     starters,
     universe,
     tickets: createTickets(env.BETTER_AUTH_SECRET),

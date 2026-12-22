@@ -551,14 +551,12 @@ export class Projects {
     if (text !== null && text.length > MAX_TEXT)
       throw new UserError(413, "Text files can be up to 2 MB.");
     const id = randomUUID();
-    room.edit(new Edit(by), (files) =>
-      files.set(
-        id,
-        newEntry(
-          clean,
-          text === null ? { kind: "folder" } : { kind: "text", text: normalizeText(text) },
-        ),
-      ),
+    const content: Content =
+      text === null ? { kind: "folder" } : { kind: "text", text: normalizeText(text) };
+    room.edit(
+      new Edit(by),
+      (files) => files.set(id, newEntry(clean, content)),
+      Buffer.byteLength(text ?? ""),
     );
     return id;
   }
@@ -579,7 +577,11 @@ export class Projects {
         throw new UserError(413, "A project can hold up to 200 MB of files.");
       return { existing, path };
     };
+    // Its content, too: a replacement keeps the id.
+    const stamp = (f: FileEntry | undefined) =>
+      f && `${f.id} ${f.hash ?? room.text(f.id)?.toString()}`;
     const { existing, path } = target();
+    const before = stamp(existing);
     const content = contentOf(path, data);
     if (content.kind === "blob") {
       const hash = hashOf(data);
@@ -588,24 +590,28 @@ export class Projects {
         .values({ projectId: room.id, hash, size: data.length, data })
         .onConflictDoNothing();
       // Others may have changed the files while this one was being stored.
-      if (target().existing?.id !== existing?.id)
+      if (stamp(target().existing) !== before)
         throw new UserError(409, `"${path}" was changed by someone else. Upload it again.`);
     }
     let id = existing?.id ?? randomUUID();
-    room.edit(new Edit(by), (files) => {
-      const text = existing?.kind === "text" ? room.text(existing.id) : null;
-      if (text && content.kind === "text") setText(text, content.text);
-      else if (existing?.kind === "blob" && content.kind === "blob") {
-        files.get(existing.id)?.set("hash", hashOf(data));
-        files.get(existing.id)?.set("size", data.length);
-      } else {
-        if (existing) {
-          files.delete(existing.id);
-          id = randomUUID();
+    room.edit(
+      new Edit(by),
+      (files) => {
+        const text = existing?.kind === "text" ? room.text(existing.id) : null;
+        if (text && content.kind === "text") setText(text, content.text);
+        else if (existing?.kind === "blob" && content.kind === "blob") {
+          files.get(existing.id)?.set("hash", hashOf(data));
+          files.get(existing.id)?.set("size", data.length);
+        } else {
+          if (existing) {
+            files.delete(existing.id);
+            id = randomUUID();
+          }
+          files.set(id, newEntry(path, content));
         }
-        files.set(id, newEntry(path, content));
-      }
-    });
+      },
+      content.kind === "text" ? data.length : 0,
+    );
     return { id, path };
   }
 

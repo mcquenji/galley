@@ -9,7 +9,7 @@ function setup(max?: number) {
   const doc = new Y.Doc();
   filesMap(doc).set("a", newEntry("main.typ", { kind: "text", text: "Hallo" }));
   const guard = new Guard(doc, max);
-  guard.follow(Y.encodeStateAsUpdate(doc), false);
+  guard.follow(Y.encodeStateAsUpdate(doc));
   const open = () => {
     const browser = new Y.Doc();
     Y.applyUpdate(browser, Y.encodeStateAsUpdate(doc));
@@ -28,7 +28,6 @@ test("typing and deleting text is fine", () => {
   for (const u of [send((d) => text(d).insert(5, "!")), send((d) => text(d).delete(0, 2))]) {
     expect(guard.refuse(u)).toBeNull();
     Y.applyUpdate(doc, u);
-    guard.follow(u, true);
   }
   expect(text(doc).toString()).toBe("llo!");
 });
@@ -36,7 +35,7 @@ test("typing and deleting text is fine", () => {
 test("text for a file that was deleted meanwhile does no harm", () => {
   const { doc, guard, send } = setup();
   const late = send((d) => text(d).insert(0, "x"));
-  doc.on("update", (u: Uint8Array) => guard.follow(u, false));
+  doc.on("update", (u: Uint8Array) => guard.follow(u));
   filesMap(doc).delete("a");
   expect(guard.refuse(late)).toBeNull();
 });
@@ -58,4 +57,23 @@ test("the project as a whole has a limit", () => {
   const { guard, send } = setup(2_000);
   expect(guard.refuse(send((d) => text(d).insert(0, "x".repeat(1_000))))).toBeNull();
   expect(guard.refuse(send((d) => text(d).insert(0, "x".repeat(3_000))))).toBe("too much text");
+});
+
+test("a full project can still be opened again and shortened", () => {
+  const { doc, guard, open, send } = setup(1_000);
+  const write = (u: Uint8Array) => {
+    Y.applyUpdate(doc, u);
+    guard.follow(u);
+  };
+  write(send((d) => text(d).insert(0, "x".repeat(2_000))));
+  expect(guard.hasRoom(0)).toBe(false);
+  expect(guard.refuse(Y.encodeStateAsUpdate(doc))).toBeNull();
+  expect(guard.refuse(open()((d) => text(d).delete(0, 1_500)))).toBeNull();
+});
+
+test("tells new text from what is there already", () => {
+  const { doc, guard, send } = setup();
+  expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
+  expect(guard.isNews(send((d) => text(d).insert(0, "x")))).toBe(true);
+  expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
 });

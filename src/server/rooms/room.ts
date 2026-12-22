@@ -59,6 +59,8 @@ export interface Connection {
   clients: Set<number>;
   /** Being closed: nothing more from it counts. */
   ended?: boolean;
+  /** A viewer sent changes, which were not accepted. */
+  ignored?: boolean;
 }
 
 /** Marks changes made by the server on someone's behalf. */
@@ -168,7 +170,7 @@ export class Room {
 
   private onUpdate(update: Uint8Array, origin: unknown) {
     const fromBrowser = !!origin && typeof origin === "object" && "ws" in origin;
-    this.guard.follow(update, fromBrowser);
+    if (!fromBrowser) this.guard.follow(update);
     this.broadcast(frame(SYNC, (e) => syncProtocol.writeUpdate(e, update)));
     this.scheduleTools();
     if (origin === FROM_DB) return;
@@ -184,18 +186,20 @@ export class Room {
     if (!this.dirty) this.dirtySince = now;
     this.dirty = true;
     clearTimeout(this.saveTimer);
+    const store = () => void this.save().catch((err) => this.saveFailed(err));
     // Browsers can send their text again after a crash, but not a new or moved file.
-    const wait =
-      origin instanceof Edit
-        ? 0
-        : Math.min(SAVE_AFTER_MS, Math.max(0, this.dirtySince + SAVE_AT_LATEST_MS - now));
-    this.saveTimer = setTimeout(() => void this.save().catch((err) => this.saveFailed(err)), wait);
+    if (origin instanceof Edit) store();
+    else {
+      const latest = Math.max(0, this.dirtySince + SAVE_AT_LATEST_MS - now);
+      this.saveTimer = setTimeout(store, Math.min(SAVE_AFTER_MS, latest));
+    }
     clearTimeout(this.thumbnailTimer);
     this.thumbnailTimer = setTimeout(() => void this.updateThumbnail(), THUMBNAIL_AFTER_MS);
   }
 
   private saveFailed(err: unknown) {
     this.log.error({ err }, "saving failed, trying again");
+    clearTimeout(this.saveTimer);
     if (!this.closed)
       this.saveTimer = setTimeout(() => void this.save().catch((e) => this.saveFailed(e)), 5_000);
   }
@@ -250,7 +254,7 @@ export class Room {
 
   // ── Files for the Typst tools ──────────────────────────────────────────
 
-  private diskFiles(files = listFiles(this.doc)) {
+  diskFiles(files = listFiles(this.doc)) {
     const out = new Map<string, DiskFile>();
     for (const f of files) {
       if (f.kind === "folder") out.set(f.path, { kind: "folder" });
@@ -318,6 +322,7 @@ export class Room {
         if (this.lsp || this.closed || this.frozen) return;
         const files = listFiles(this.doc);
         await this.workdir.sync(this.diskFiles(files));
+        if (this.closed || this.frozen) return;
         this.lspFonts = files
           .filter((f) => isFontPath(f.path))
           .map((f) => `${f.path}:${f.hash}`)
@@ -465,7 +470,10 @@ export class Room {
     name: N,
     params: Requests[N]["params"],
   ): Promise<unknown> {
-    if (name === "sync") return null;
+    if (name === "sync") {
+      if (conn.ignored) throw new Error("you can only view this project");
+      return null;
+    }
     const lsp = this.lsp;
     if (!lsp) return null;
     await lsp.ready;
@@ -588,8 +596,11 @@ export class Room {
       const type = decoding.readVarUint(decoder);
       if (type === syncProtocol.messageYjsSyncStep1) {
         conn.ws.send(frame(SYNC, (e) => syncProtocol.readSyncStep1(decoder, e, this.doc)));
-      } else if (conn.role !== "viewer") {
-        const update = decoding.readVarUint8Array(decoder);
+        return;
+      }
+      const update = decoding.readVarUint8Array(decoder);
+      if (conn.role === "viewer") conn.ignored ||= this.guard.isNews(update);
+      else {
         const problem = this.guard.refuse(update);
         if (problem) {
           this.log.warn({ problem, user: conn.userId }, "refused a change");
@@ -710,9 +721,10 @@ export class Room {
   text(id: string) {
     return fileText(this.doc, id);
   }
-  edit(author: Edit, fn: (files: Y.Map<Y.Map<unknown>>) => void) {
+  /** `adds`: about how many bytes of text this brings in. */
+  edit(author: Edit, fn: (files: Y.Map<Y.Map<unknown>>) => void, adds = 0) {
     if (this.frozen) throw new UserError(503, "Galley is restarting. Try again in a moment.");
-    if (!this.guard.hasRoom())
+    if (adds && !this.guard.hasRoom(adds))
       throw new UserError(413, "This project has reached the limit of 64 MB of text.");
     this.doc.transact(() => fn(filesMap(this.doc)), author);
   }

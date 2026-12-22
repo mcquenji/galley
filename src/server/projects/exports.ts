@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { extension, isFontPath } from "../../shared/doc.js";
+import { extension, isFontPath, mainFile } from "../../shared/doc.js";
 import type { VersionDetail } from "../../shared/protocol.js";
 import { UserError } from "../errors.js";
 import type { Room } from "../rooms/room.js";
 import { type DiskFile, Workdir } from "../rooms/workdir.js";
 import { CompileError, type ExportFormat, fileNameFrom, type TypstCli } from "../typst/cli.js";
 import { writeZip } from "./content.js";
-import type { Projects } from "./service.js";
 import type { Versions } from "./versions.js";
 
 export type Format = ExportFormat | "zip";
@@ -23,6 +22,12 @@ export interface Exported {
 /** Pictures are drawn one per page, so a long document would fill the disk. */
 const MAX_PICTURES = 300;
 
+interface Target {
+  root: string;
+  main: string;
+  hasFonts: boolean;
+}
+
 const TYPES = {
   pdf: "application/pdf",
   png: "image/png",
@@ -34,7 +39,6 @@ const TYPES = {
 export class Exports {
   constructor(
     private readonly typst: TypstCli,
-    private readonly projects: Projects,
     private readonly versions: Versions,
   ) {}
 
@@ -98,24 +102,19 @@ export class Exports {
 
   /** Every file as it is, to keep or to continue elsewhere. */
   private async source(room: Room, version: VersionDetail | null): Promise<Exported> {
+    const { main, files } = await this.capture(room, version);
     const out: Record<string, Uint8Array> = {};
-    if (version) {
-      const data = await this.versions.contents(
-        room.id,
-        Object.values(version.manifest.files).flatMap((f) => (f.hash ? [f.hash] : [])),
-      );
-      for (const [p, f] of Object.entries(version.manifest.files))
-        out[f.kind === "folder" ? `${p}/` : p] = data.get(f.hash ?? "") ?? new Uint8Array();
-    } else
-      for (const f of room.files())
-        out[f.kind === "folder" ? `${f.path}/` : f.path] =
-          f.kind === "folder" ? new Uint8Array() : await this.projects.read(room, f);
+    for (const [p, f] of files)
+      if (f.kind === "folder") out[`${p}/`] = new Uint8Array();
+      else if (f.kind === "text") out[p] = new TextEncoder().encode(f.text);
+      else out[p] = (await room.loadBlob(f.hash)) ?? new Uint8Array();
     // A document that does not compile, or has no title, goes by the project's name.
-    const title = await this.withTarget(
-      room,
-      version,
-      async (t) => (await this.typst.pdf(t)).title,
-    ).catch(() => null);
+    const title = main
+      ? await this.compiled(room, main, files, (t) => this.typst.pdf(t)).then(
+          (pdf) => pdf.title,
+          () => null,
+        )
+      : null;
     return {
       name: `${fileNameFrom(title ?? room.name)}.zip`,
       type: TYPES.zip,
@@ -127,37 +126,48 @@ export class Exports {
   private async withTarget<T>(
     room: Room,
     version: VersionDetail | null,
-    fn: (t: { root: string; main: string; hasFonts: boolean }) => Promise<T>,
+    fn: (t: Target) => Promise<T>,
   ): Promise<T> {
     if (!version) {
       const { main, ...t } = await room.compileTarget();
       if (!main) throw new UserError(422, "This project has no .typ file to compile.");
       return fn({ ...t, main });
     }
-    const { main, files } = version.manifest;
+    const { main, files } = await this.capture(room, version);
     if (!main) throw new UserError(422, "This version has no .typ file to compile.");
+    return this.compiled(room, main, files, fn);
+  }
+
+  /** All files at one moment. */
+  private async capture(room: Room, version: VersionDetail | null) {
+    if (!version) return { main: mainFile(room.doc)?.path ?? null, files: room.diskFiles() };
+    const { main, files } = version.manifest;
     const texts = await this.versions.contents(
       room.id,
       Object.values(files).flatMap((f) => (f.kind === "text" && f.hash ? [f.hash] : [])),
     );
+    const out = new Map<string, DiskFile>();
+    for (const [p, f] of Object.entries(files))
+      if (f.kind === "folder") out.set(p, { kind: "folder" });
+      else if (f.kind === "blob") out.set(p, { kind: "blob", hash: f.hash ?? "" });
+      else out.set(p, { kind: "text", text: new TextDecoder().decode(texts.get(f.hash ?? "")) });
+    return { main, files: out };
+  }
+
+  /** Runs `fn` on a copy of the files in a folder of their own. */
+  private async compiled<T>(
+    room: Room,
+    main: string,
+    files: Map<string, DiskFile>,
+    fn: (t: Target) => Promise<T>,
+  ): Promise<T> {
     const dir = new Workdir(
       path.resolve(this.typst.paths.dataDir, "tmp", `v-${randomUUID()}`),
       (hash) => room.loadBlob(hash),
     );
     try {
-      await dir.sync(
-        new Map(
-          Object.entries(files).map(([p, f]): [string, DiskFile] => [
-            p,
-            f.kind === "text"
-              ? { kind: "text", text: new TextDecoder().decode(texts.get(f.hash ?? "")) }
-              : f.kind === "blob"
-                ? { kind: "blob", hash: f.hash ?? "" }
-                : { kind: "folder" },
-          ]),
-        ),
-      );
-      return await fn({ root: dir.root, main, hasFonts: Object.keys(files).some(isFontPath) });
+      await dir.sync(files);
+      return await fn({ root: dir.root, main, hasFonts: [...files.keys()].some(isFontPath) });
     } finally {
       await dir.remove();
     }

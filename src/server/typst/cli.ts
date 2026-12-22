@@ -52,6 +52,19 @@ const MAX_WAITING = 30;
 const MAX_COMPILE_MB = 4096;
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
+const TOO_LARGE = "The result is larger than 512 MB. Export fewer pages at a time.";
+
+async function folderSize(dir: string) {
+  const names = await readdir(dir).catch(() => []);
+  const sizes = names.map((n) =>
+    stat(path.join(dir, n)).then(
+      (s) => s.size,
+      () => 0,
+    ),
+  );
+  return (await Promise.all(sizes)).reduce((a, b) => a + b, 0);
+}
+
 /** Runs the Typst command line tool, a few compilations at a time. */
 export class TypstCli {
   private running = 0;
@@ -81,8 +94,8 @@ export class TypstCli {
     }
   }
 
-  private exec(args: string[], cwd: string) {
-    return new Promise<{ code: number | null; stderr: string; timedOut: boolean }>(
+  private exec(args: string[], cwd: string, out: string) {
+    return new Promise<{ code: number | null; stderr: string; stopped: string }>(
       (resolve, reject) => {
         const typst = path.resolve(this.paths.toolsDir, "typst");
         const child = spawn(...limited(typst, args, MAX_COMPILE_MB), {
@@ -91,18 +104,32 @@ export class TypstCli {
           stdio: ["ignore", "ignore", "pipe"],
         });
         let stderr = "";
-        let timedOut = false;
-        const timer = setTimeout(() => {
-          timedOut = true;
+        let stopped = "";
+        const stop = (why: string) => {
+          stopped ||= why;
           child.kill("SIGKILL");
-        }, TIMEOUT_MS);
+        };
+        const timer = setTimeout(
+          () => stop("Compiling took longer than a minute and was stopped."),
+          TIMEOUT_MS,
+        );
+        const watch = setInterval(() => {
+          void folderSize(out).then((n) => n > MAX_OUTPUT && stop(TOO_LARGE));
+        }, 500);
+        const done = () => {
+          clearTimeout(timer);
+          clearInterval(watch);
+        };
         child.stderr.on("data", (d: Buffer) => {
           if (stderr.length < 64_000) stderr += d.toString();
         });
-        child.on("error", reject);
+        child.on("error", (err) => {
+          done();
+          reject(err);
+        });
         child.on("close", (code) => {
-          clearTimeout(timer);
-          resolve({ code, stderr, timedOut });
+          done();
+          resolve({ code, stderr, stopped });
         });
       },
     );
@@ -114,7 +141,7 @@ export class TypstCli {
       const out = await this.tempDir();
       try {
         const target = path.join(out, format === "pdf" ? "out.pdf" : `{0p}.${format}`);
-        const { code, stderr, timedOut } = await this.exec(
+        const { code, stderr, stopped } = await this.exec(
           [
             "compile",
             "--root",
@@ -131,10 +158,10 @@ export class TypstCli {
             target,
           ],
           o.root,
+          out,
         );
         const messages = stderr.replaceAll(`${o.root}/`, "").trim();
-        if (timedOut)
-          throw new CompileError("Compiling took longer than a minute and was stopped.");
+        if (stopped) throw new CompileError(stopped);
         if (code !== 0)
           throw new CompileError(
             /memory allocation of \d+ bytes failed/.test(messages)
@@ -142,11 +169,7 @@ export class TypstCli {
               : messages || "Typst could not compile this document.",
           );
         const names = (await readdir(out)).sort();
-        const sizes = await Promise.all(
-          names.map(async (n) => (await stat(path.join(out, n))).size),
-        );
-        if (sizes.reduce((a, b) => a + b, 0) > MAX_OUTPUT)
-          throw new CompileError("The result is larger than 512 MB. Export fewer pages at a time.");
+        if ((await folderSize(out)) > MAX_OUTPUT) throw new CompileError(TOO_LARGE);
         const files = await Promise.all(names.map((n) => readFile(path.join(out, n))));
         return { files, warnings: messages };
       } finally {

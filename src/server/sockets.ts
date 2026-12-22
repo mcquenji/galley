@@ -90,7 +90,9 @@ export function mountSockets(server: Server, deps: Deps, recheckMs = RECHECK_MS)
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
         keepAlive(ws);
-        conn.ws.on("close", () => ws.close());
+        const end = () => ws.close();
+        conn.ws.on("close", end);
+        ws.on("close", () => conn.ws.off("close", end));
         proxyPreview(room, ws, conn.id, deps.log);
       });
       return;

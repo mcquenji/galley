@@ -22,39 +22,66 @@ export class Guard {
     private readonly maxState = MAX_STATE,
   ) {}
 
-  /** Follows a change to the document. Those that were checked are in the copy already. */
-  follow(update: Uint8Array, checked: boolean) {
+  /** Follows a change to the document that `refuse` has not seen. */
+  follow(update: Uint8Array) {
     this.bytes += update.length;
-    if (!checked) Y.applyUpdate(this.copy, update);
+    Y.applyUpdate(this.copy, update);
   }
 
   /** True if another `more` bytes of changes fit. */
-  hasRoom(more = 0) {
+  hasRoom(more: number) {
     if (this.bytes + more <= this.maxState) return true;
-    this.bytes = Y.encodeStateAsUpdate(this.doc).length;
+    this.bytes = sizeOf(this.doc);
     return this.bytes + more <= this.maxState;
   }
 
   /** Why a browser's update must not be applied, or null if it is fine. */
   refuse(update: Uint8Array): string | null {
-    if (!this.hasRoom(update.length)) return "too much text";
     let problem: string | null = null;
     const check = (t: Y.Transaction) => {
       for (const [type, keys] of t.changed) problem ??= this.problemWith(type, keys);
     };
-    this.copy.on("afterTransaction", check);
+    if (!this.attempt(update, check)) problem = "unreadable update";
+    this.bytes += update.length;
+    if (!problem && this.bytes > this.maxState) {
+      this.bytes = sizeOf(this.copy);
+      // What changes nothing, or makes a full project smaller, is always welcome.
+      if (this.bytes > this.maxState && this.bytes > sizeOf(this.doc)) problem = "too much text";
+    }
+    if (problem) this.reset();
+    return problem;
+  }
+
+  /** Whether an update holds anything that the document does not have. */
+  isNews(update: Uint8Array): boolean {
+    const waiting = this.copy.store.pendingStructs;
+    let news = false;
+    const readable = this.attempt(update, (t) => {
+      news ||= t.changed.size > 0;
+    });
+    if (readable && !news && this.copy.store.pendingStructs === waiting) return false;
+    this.reset();
+    return true;
+  }
+
+  private attempt(update: Uint8Array, look: (t: Y.Transaction) => void) {
+    this.copy.on("afterTransaction", look);
     try {
       Y.applyUpdate(this.copy, update);
+      return true;
     } catch {
-      problem = "unreadable update";
+      return false;
+    } finally {
+      this.copy.off("afterTransaction", look);
     }
-    this.copy.off("afterTransaction", check);
-    if (problem) {
-      this.copy.destroy();
-      this.copy = emptyDoc();
-      Y.applyUpdate(this.copy, Y.encodeStateAsUpdate(this.doc));
-    }
-    return problem;
+  }
+
+  private reset() {
+    this.copy.destroy();
+    this.copy = emptyDoc();
+    const state = Y.encodeStateAsUpdate(this.doc);
+    this.bytes = state.length;
+    Y.applyUpdate(this.copy, state);
   }
 
   private problemWith(type: ChangedType, keys: Set<string | null>): string | null {
@@ -75,6 +102,8 @@ export class Guard {
     this.copy.destroy();
   }
 }
+
+const sizeOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc).length;
 
 /** With the types that it will hold, so changes to them can be told apart from the start. */
 function emptyDoc() {

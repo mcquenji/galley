@@ -123,7 +123,7 @@ function Editor({ session }: { session: Session }) {
     shouldBlockFn: async () => {
       if (session.get().closed || (await session.flush(2_000))) return false;
       return !window.confirm(
-        "Your last changes have not reached the server. If you leave now, they are lost.\n\nLeave anyway?",
+        "Your last changes have not been saved. If you leave now, they are lost.\n\nLeave anyway?",
       );
     },
     enableBeforeUnload: () => session.get().unsent && !session.get().closed,
@@ -497,6 +497,12 @@ function Editor({ session }: { session: Session }) {
           <MoreMenu id={id} compact={!wide} onShare={() => setSharing(true)} />
         </div>
       </header>
+      {state.status === "online" && readOnly && state.unsent && (
+        <p role="status" className="bg-yellow-tint px-4 py-2 text-sm text-yellow">
+          You can only view this project now. Your last changes are not saved: copy what you need
+          before you leave.
+        </p>
+      )}
       {state.status === "offline" && (
         <p role="status" className="bg-yellow-tint px-4 py-2 text-sm text-yellow">
           {state.unsent
