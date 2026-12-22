@@ -53,7 +53,10 @@ export const isFontPath = (path: string) => ["ttf", "otf", "ttc", "otc"].include
 /** The path in its canonical form, or null if it could leave the project folder. */
 export function cleanPath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const path = raw.trim().replace(/^\/+|\/+$/g, "").normalize("NFC");
+  const path = raw
+    .trim()
+    .replace(/^\/+|\/+$/g, "")
+    .normalize("NFC");
   if (!path || path.length > 300) return null;
   const parts = path.split("/");
   if (parts.length > 12) return null;
@@ -135,10 +138,7 @@ export function singleDiff(a: string, b: string) {
   // Never cut a surrogate pair in half.
   if (from > 0 && isHigh(a.charCodeAt(from - 1))) from--;
   let end = 0;
-  while (
-    end < max - from &&
-    a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)
-  )
+  while (end < max - from && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end))
     end++;
   if (end > 0 && isLow(a.charCodeAt(a.length - end))) end--;
   return { from, remove: a.length - end - from, insert: b.slice(from, b.length - end) };

@@ -1,0 +1,132 @@
+import { Contrast, LocateFixed, Minus, Plus, RotateCw, StretchHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, messageOf } from "../lib/api";
+import type { SessionState } from "../lib/session";
+import { stored, useDark } from "../lib/theme";
+import { Button, IconButton, Register, toast } from "../ui/controls";
+
+const dimStore = stored<"on" | "off">("dim-pages", "off");
+
+export function PreviewPane({
+  id,
+  state,
+  onReveal,
+}: {
+  id: string;
+  state: SessionState;
+  onReveal: () => void;
+}) {
+  const { preview, connection } = state;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [pages, setPages] = useState<{ current: number; total: number; scale: number } | null>(
+    null,
+  );
+  const [dim, setDim] = useState(dimStore.get() === "on");
+  const dark = useDark();
+  const ready = preview.state === "ready" && connection !== "";
+  const src = ready
+    ? `/api/projects/${id}/preview?connection=${encodeURIComponent(connection)}&key=${encodeURIComponent(preview.key)}`
+    : null;
+
+  const post = (m: object) => frame.current?.contentWindow?.postMessage(m, "*");
+  const sendTheme = useRef(() => {});
+  sendTheme.current = () => {
+    const css = getComputedStyle(document.body);
+    // The frame cannot read our variables, so it gets the resolved colors.
+    const probe = document.createElement("i");
+    document.body.append(probe);
+    const color = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return getComputedStyle(probe).color;
+    };
+    post({ type: "theme", table: css.backgroundColor, thumb: color("--thumb"), dim: dim && dark });
+    probe.remove();
+  };
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow || !e.data?.galley) return;
+      if (e.data.type === "loaded") sendTheme.current();
+      if (e.data.type === "pages") setPages(e.data);
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these are what the message depends on
+  useEffect(() => sendTheme.current(), [dark, dim]);
+
+  const restart = () =>
+    void api.post(`/projects/${id}/restart`).catch((e) => toast(messageOf(e), "error"));
+
+  return (
+    <section aria-label="Preview" className="flex h-full min-w-0 flex-col bg-table">
+      <div className="flex h-11 shrink-0 items-center gap-0.5 px-2 pointer-coarse:h-12">
+        <p className="mr-auto pl-1.5 text-sm text-muted tabular-nums">
+          {ready && pages && `Page ${pages.current} of ${pages.total}`}
+        </p>
+        {ready && (
+          <>
+            <IconButton label="Show the cursor's place (Ctrl+J)" onPress={onReveal}>
+              <LocateFixed />
+            </IconButton>
+            {dark && (
+              <IconButton
+                label="Dark pages"
+                isActive={dim}
+                onPress={() => {
+                  dimStore.set(dim ? "off" : "on");
+                  setDim(!dim);
+                }}
+              >
+                <Contrast />
+              </IconButton>
+            )}
+            <IconButton label="Zoom out" onPress={() => post({ type: "zoom", dir: -1 })}>
+              <Minus />
+            </IconButton>
+            <span className="w-11 text-center text-sm text-muted tabular-nums max-sm:hidden">
+              {pages && `${pages.scale}%`}
+            </span>
+            <IconButton label="Zoom in" onPress={() => post({ type: "zoom", dir: 1 })}>
+              <Plus />
+            </IconButton>
+            <IconButton label="Fit width" onPress={() => post({ type: "fit" })}>
+              <StretchHorizontal />
+            </IconButton>
+          </>
+        )}
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {src ? (
+          <iframe
+            key={src}
+            ref={frame}
+            title="Preview"
+            src={src}
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            className="absolute inset-0 size-full"
+          />
+        ) : (
+          <div className="grid h-full place-items-center p-8 text-center">
+            {preview.state === "none" ? (
+              <p className="max-w-xs text-muted">
+                There is nothing to show yet. Add a file that ends in .typ to this project.
+              </p>
+            ) : preview.state === "failed" ? (
+              <div className="flex max-w-xs flex-col items-center gap-4">
+                <p>The preview stopped working.</p>
+                <Button onPress={restart}>
+                  <RotateCw /> Start it again
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-4 text-muted">
+                <Register state="working" className="size-10" />
+                Setting your pages…
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

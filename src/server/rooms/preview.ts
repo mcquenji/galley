@@ -74,7 +74,9 @@ export async function previewPage(port: number, socketUrl: string): Promise<stri
 
 export function patchPreviewPage(html: string, socketUrl: string) {
   if (!html.includes(SOCKET_URL))
-    throw new Error("The preview page of this Tinymist version has changed; update patchPreviewPage.");
+    throw new Error(
+      "The preview page of this Tinymist version has changed; update patchPreviewPage.",
+    );
   return html
     .replace(SOCKET_URL, () => `let urlObject = new URL(${JSON.stringify(socketUrl)});`)
     .replace("</head>", () => `<style>${STYLE}</style></head>`)
@@ -132,4 +134,3 @@ export function proxyPreview(
     end();
   });
 }
-

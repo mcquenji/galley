@@ -67,11 +67,7 @@ export async function listConnections(db: Db, userId: string): Promise<Connectio
  * Disconnects an app: removes the consent and revokes its tokens. /mcp checks
  * the consent on every call, so the app's next request fails with 401.
  */
-export async function revokeConnection(
-  db: Db,
-  userId: string,
-  clientId: string,
-) {
+export async function revokeConnection(db: Db, userId: string, clientId: string) {
   return db.transaction(async (tx) => {
     const gone = await tx
       .delete(oauthConsent)

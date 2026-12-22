@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { UserError } from "../errors.js";
-import { toolEnv, type TypstCli } from "../typst/cli.js";
+import { type TypstCli, toolEnv } from "../typst/cli.js";
 import { checkFiles } from "./content.js";
 import { readTree } from "./starters.js";
 
@@ -34,7 +34,8 @@ export class Universe {
     }[];
     const latest = new Map<string, UniverseTemplate>();
     for (const p of all) {
-      if (!p.template || !/^[a-z0-9-]+$/i.test(p.name) || !/^\d+\.\d+\.\d+$/.test(p.version)) continue;
+      if (!p.template || !/^[a-z0-9-]+$/i.test(p.name) || !/^\d+\.\d+\.\d+$/.test(p.version))
+        continue;
       const known = latest.get(p.name);
       if (known && !newer(p.version, known.version)) continue;
       latest.set(p.name, {
@@ -81,7 +82,8 @@ export class Universe {
         { env: toolEnv(this.typst.paths), stdio: "ignore", timeout: 60_000 },
       );
       const code = await new Promise((r) => child.on("close", r).on("error", () => r(-1)));
-      if (code !== 0) throw new UserError(502, "Downloading this template failed. Try again later.");
+      if (code !== 0)
+        throw new UserError(502, "Downloading this template failed. Try again later.");
       return { files: checkFiles(await readTree(target)), main: t.entrypoint };
     } finally {
       await rm(dir, { recursive: true, force: true });

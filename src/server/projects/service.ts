@@ -136,10 +136,7 @@ export class Projects {
         projectMember,
         and(eq(projectMember.projectId, project.id), eq(projectMember.userId, userId)),
       )
-      .leftJoin(
-        placement,
-        and(eq(placement.projectId, project.id), eq(placement.userId, userId)),
-      )
+      .leftJoin(placement, and(eq(placement.projectId, project.id), eq(placement.userId, userId)))
       .where(
         or(
           eq(project.ownerId, userId),
@@ -430,17 +427,14 @@ export class Projects {
     return this.db
       .select({ id: user.id, name: user.name, email: user.email, image: user.image })
       .from(user)
-      .where(and(ne(user.id, userId), or(sql`${user.name} ilike ${q}`, sql`${user.email} ilike ${q}`)))
+      .where(
+        and(ne(user.id, userId), or(sql`${user.name} ilike ${q}`, sql`${user.email} ilike ${q}`)),
+      )
       .orderBy(asc(user.name))
       .limit(8);
   }
 
-  async setMember(
-    userId: string,
-    id: string,
-    memberId: string,
-    role: "editor" | "viewer" | null,
-  ) {
+  async setMember(userId: string, id: string, memberId: string, role: "editor" | "viewer" | null) {
     const mine = await this.need(userId, id, "viewer");
     // Anyone can leave; editors can invite; only the owner changes or removes others.
     const [existing] = await this.db
@@ -476,7 +470,9 @@ export class Projects {
     if (existing && existing.role !== role)
       await this.kick(
         id,
-        role ? "Your access to this project changed." : "You no longer have access to this project.",
+        role
+          ? "Your access to this project changed."
+          : "You no longer have access to this project.",
         memberId,
       );
   }
@@ -500,7 +496,10 @@ export class Projects {
       .innerJoin(project, eq(project.id, shareLink.projectId))
       .where(and(eq(shareLink.token, token), isNull(project.trashedAt)));
     if (!link)
-      throw new UserError(404, "This link no longer works. Ask the owner of the project for a new one.");
+      throw new UserError(
+        404,
+        "This link no longer works. Ask the owner of the project for a new one.",
+      );
     if (link.ownerId !== userId)
       await this.db
         .insert(projectMember)
@@ -530,8 +529,7 @@ export class Projects {
     if (files.length >= MAX_FILES) throw new UserError(413, "A project can have up to 1000 files.");
     const lower = path.toLowerCase();
     for (const f of files) {
-      if (f.path.toLowerCase() === lower)
-        throw new UserError(409, `"${path}" already exists.`);
+      if (f.path.toLowerCase() === lower) throw new UserError(409, `"${path}" already exists.`);
       // Implicit folders count, too: "a" cannot be a file next to "a/b.typ".
       if (f.kind !== "folder" && lower.startsWith(`${f.path.toLowerCase()}/`))
         throw new UserError(409, `"${f.path}" is a file, so nothing can be inside it.`);
@@ -556,7 +554,10 @@ export class Projects {
     room.edit(new Edit(by), (files) =>
       files.set(
         id,
-        newEntry(clean, text === null ? { kind: "folder" } : { kind: "text", text: normalizeText(text) }),
+        newEntry(
+          clean,
+          text === null ? { kind: "folder" } : { kind: "text", text: normalizeText(text) },
+        ),
       ),
     );
     return id;
@@ -609,7 +610,10 @@ export class Projects {
     if (dest.startsWith(`${src}/`)) throw new UserError(409, "A folder can't be inside itself.");
     const single = affected.length === 1 ? affected[0] : undefined;
     if (single?.kind === "text" && single.path === src && !isTextPath(dest))
-      throw new UserError(422, `Keep the file ending .${extension(src)}, or use another text format.`);
+      throw new UserError(
+        422,
+        `Keep the file ending .${extension(src)}, or use another text format.`,
+      );
     const ignore = new Set(affected.map((f) => f.id));
     this.freePath(room, dest, ignore);
     const taken = new Set(list.filter((f) => !ignore.has(f.id)).map((f) => f.path.toLowerCase()));

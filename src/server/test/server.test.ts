@@ -3,7 +3,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
-import { fileText, filesMap, listFiles, singleDiff } from "../../shared/doc.js";
+import { filesMap, fileText, listFiles, singleDiff } from "../../shared/doc.js";
 import type { CompletionItem, Library, VersionInfo } from "../../shared/protocol.js";
 import { project } from "../db/schema/index.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
@@ -32,9 +32,9 @@ const textOf = (doc: Y.Doc, path: string) => {
   return { id: f.id, text: t };
 };
 const cursor = (t: Y.Text, at: number) =>
-  Buffer.from(
-    Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(t, at)),
-  ).toString("base64");
+  Buffer.from(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(t, at))).toString(
+    "base64",
+  );
 
 describe("access", () => {
   test("people without the role, or without a session, stay out", async () => {
@@ -52,7 +52,11 @@ describe("access", () => {
   });
   test("projects are private until shared, and viewers cannot write", async () => {
     const id = await create({ "main.typ": DOC });
-    for (const p of [`/projects/${id}`, `/projects/${id}/versions`, `/projects/${id}/export?format=zip`])
+    for (const p of [
+      `/projects/${id}`,
+      `/projects/${id}/versions`,
+      `/projects/${id}/export?format=zip`,
+    ])
       expect((await bob.api("GET", p)).status).toBe(404);
     await expect(openEditor(s, bob.cookie, id)).rejects.toThrow();
 
@@ -61,8 +65,12 @@ describe("access", () => {
       on: true,
     });
     await bob.json("POST", "/join", { token });
-    expect((await bob.api("POST", `/projects/${id}/files`, { path: "x.typ", text: "" })).status).toBe(403);
-    expect((await bob.api("PUT", `/projects/${id}/link`, { role: "editor", on: true })).status).toBe(403);
+    expect(
+      (await bob.api("POST", `/projects/${id}/files`, { path: "x.typ", text: "" })).status,
+    ).toBe(403);
+    expect(
+      (await bob.api("PUT", `/projects/${id}/link`, { role: "editor", on: true })).status,
+    ).toBe(403);
 
     const editor = await openEditor(s, ada.cookie, id);
     const viewer = await openEditor(s, bob.cookie, id);
@@ -153,7 +161,10 @@ describe("language server", () => {
     expect(item).toMatchObject({ insert: "mywidget", before: 4, after: 0 });
 
     text.insert(at, "dget");
-    await until(() => a.events.findLast((e) => e.event === "diagnostics")?.items.length === 0, "no errors");
+    await until(
+      () => a.events.findLast((e) => e.event === "diagnostics")?.items.length === 0,
+      "no errors",
+    );
 
     const ready = await a.event("preview", (e) => e.state === "ready");
     expect(ready.key).toBeTruthy();
@@ -175,7 +186,10 @@ describe("language server", () => {
     const bad = new WebSocket(`${url.slice(0, -3)}abc`);
     await new Promise((r) => bad.on("error", r));
     a.ws.close();
-    await until(() => preview.readyState === WebSocket.CLOSED, "the preview to close with the editor");
+    await until(
+      () => preview.readyState === WebSocket.CLOSED,
+      "the preview to close with the editor",
+    );
   });
 
   test("formatting returns the new text", async () => {
@@ -246,8 +260,12 @@ describe("files, folders and templates", () => {
     expect(strFromU8(files["logo.png"] ?? new Uint8Array())).toBe("\u0001\u0002");
   });
   test("deleting a folder keeps what is inside", async () => {
-    const outer = (await ada.json<{ id: string }>("POST", "/folders", { name: "Uni", parentId: null })).id;
-    const inner = (await ada.json<{ id: string }>("POST", "/folders", { name: "WS", parentId: outer })).id;
+    const outer = (
+      await ada.json<{ id: string }>("POST", "/folders", { name: "Uni", parentId: null })
+    ).id;
+    const inner = (
+      await ada.json<{ id: string }>("POST", "/folders", { name: "WS", parentId: outer })
+    ).id;
     const id = await create({ "main.typ": "" });
     await ada.json("PATCH", `/projects/${id}`, { folderId: inner });
     expect((await ada.api("PATCH", `/folders/${outer}`, { parentId: inner })).status).toBe(409);
@@ -299,8 +317,12 @@ describe("agents", () => {
   test("connect with OAuth, edit live, and are cut off when disconnected", async () => {
     const challenge = await fetch(`${s.base}/mcp`, { method: "POST" });
     expect(challenge.status).toBe(401);
-    const meta = /resource_metadata="([^"]+)"/.exec(challenge.headers.get("www-authenticate") ?? "")?.[1];
-    expect(((await (await fetch(meta ?? "")).json()) as { resource: string }).resource).toBe(`${s.base}/mcp`);
+    const meta = /resource_metadata="([^"]+)"/.exec(
+      challenge.headers.get("www-authenticate") ?? "",
+    )?.[1];
+    expect(((await (await fetch(meta ?? "")).json()) as { resource: string }).resource).toBe(
+      `${s.base}/mcp`,
+    );
 
     const agent = await connectAgent(s, ada.cookie, "projects:read projects:write offline_access");
     const made = await agent.call("create_project", {
@@ -321,14 +343,21 @@ describe("agents", () => {
       "Before changes by Test Agent (for Ada)",
     );
     expect((await agent.call("compile", { project: id })).text).toContain("1 pages");
-    expect((await agent.call("render_page", { project: id })).content[0]?.mimeType).toBe("image/png");
+    expect((await agent.call("render_page", { project: id })).content[0]?.mimeType).toBe(
+      "image/png",
+    );
     const link = (await agent.call("export_project", { project: id })).text;
     expect((await fetch(link)).headers.get("content-disposition")).toContain(".pdf");
     expect((await fetch(`${link}x`)).status).toBe(403);
 
     // Someone else's project does not exist for this agent.
-    const b = await bob.json<{ id: string }>("POST", "/projects", { name: "B", source: { from: "blank" } });
-    expect(await agent.call("read_file", { project: b.id, path: "main.typ" })).toMatchObject({ error: true });
+    const b = await bob.json<{ id: string }>("POST", "/projects", {
+      name: "B",
+      source: { from: "blank" },
+    });
+    expect(await agent.call("read_file", { project: b.id, path: "main.typ" })).toMatchObject({
+      error: true,
+    });
 
     await ada.json("DELETE", "/connections", { clientId: agent.clientId });
     const after = await fetch(`${s.base}/mcp`, {

@@ -7,13 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": [
-      "**",
-      "!**/routeTree.gen.ts",
-      "!**/*.md",
-      "!**/*.gen.ts",
-      "!starters",
-    ]
+    "includes": ["**", "!**/routeTree.gen.ts", "!**/*.md", "!**/*.gen.ts", "!starters", "!**/*.svg"]
   },
   "formatter": {
     "enabled": true,

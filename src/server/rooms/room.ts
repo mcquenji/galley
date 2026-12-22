@@ -10,8 +10,8 @@ import * as Y from "yjs";
 import {
   extension,
   type FileEntry,
-  fileText,
   filesMap,
+  fileText,
   isFontPath,
   listFiles,
   mainFile,
@@ -180,7 +180,8 @@ export class Room {
 
   private saveFailed(err: unknown) {
     this.log.error({ err }, "saving failed, trying again");
-    if (!this.closed) this.saveTimer = setTimeout(() => void this.save().catch((e) => this.saveFailed(e)), 5_000);
+    if (!this.closed)
+      this.saveTimer = setTimeout(() => void this.save().catch((e) => this.saveFailed(e)), 5_000);
   }
 
   /**
@@ -291,31 +292,33 @@ export class Room {
 
   startLanguageServer() {
     if (this.lsp || this.closed) return;
-    this.starting = this.starting.catch(() => {}).then(async () => {
-      if (this.lsp || this.closed) return;
-      const files = listFiles(this.doc);
-      await this.workdir.sync(this.diskFiles(files));
-      this.lspFonts = files
-        .filter((f) => isFontPath(f.path))
-        .map((f) => `${f.path}:${f.hash}`)
-        .join("\n");
-      this.diagnostics.clear();
-      const lsp = new Tinymist({
-        root: this.workdir.root,
-        hasFonts: this.lspFonts !== "",
-        paths: this.deps.typst.paths,
-        maxMb: this.deps.tinymistMaxMb,
-        log: this.log,
-        onDiagnostics: (rel, items) => this.setDiagnostics(rel, items),
-        onShow: (rel, range) => this.showSource(rel, range),
-        onExit: () => this.onLanguageServerExit(lsp),
+    this.starting = this.starting
+      .catch(() => {})
+      .then(async () => {
+        if (this.lsp || this.closed) return;
+        const files = listFiles(this.doc);
+        await this.workdir.sync(this.diskFiles(files));
+        this.lspFonts = files
+          .filter((f) => isFontPath(f.path))
+          .map((f) => `${f.path}:${f.hash}`)
+          .join("\n");
+        this.diagnostics.clear();
+        const lsp = new Tinymist({
+          root: this.workdir.root,
+          hasFonts: this.lspFonts !== "",
+          paths: this.deps.typst.paths,
+          maxMb: this.deps.tinymistMaxMb,
+          log: this.log,
+          onDiagnostics: (rel, items) => this.setDiagnostics(rel, items),
+          onShow: (rel, range) => this.showSource(rel, range),
+          onExit: () => this.onLanguageServerExit(lsp),
+        });
+        this.lsp = lsp;
+        this.previewMain = "";
+        await lsp.ready;
+        this.flushLsp();
+        this.startPreview();
       });
-      this.lsp = lsp;
-      this.previewMain = "";
-      await lsp.ready;
-      this.flushLsp();
-      this.startPreview();
-    });
     this.starting.catch((err) => this.log.error({ err }, "language server did not start"));
   }
 
@@ -487,7 +490,12 @@ export class Room {
       };
     }
     if (name === "definition") {
-      type Loc = { uri?: string; range?: LspRange; targetUri?: string; targetSelectionRange?: LspRange };
+      type Loc = {
+        uri?: string;
+        range?: LspRange;
+        targetUri?: string;
+        targetSelectionRange?: LspRange;
+      };
       const r = await lsp.request<Loc | Loc[] | null>("textDocument/definition", at);
       const loc = Array.isArray(r) ? r[0] : r;
       const rel = loc && lsp.relative(loc.targetUri ?? loc.uri ?? "");

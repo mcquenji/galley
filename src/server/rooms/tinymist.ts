@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { singleDiff } from "../../shared/doc.js";
 import type { Logger } from "../logger.js";
-import { toolEnv, type TypstPaths } from "../typst/cli.js";
+import { type TypstPaths, toolEnv } from "../typst/cli.js";
 
 export interface Position {
   line: number;
@@ -117,7 +117,9 @@ export class Tinymist {
           },
           hover: { contentFormat: ["markdown"] },
           publishDiagnostics: {},
-          signatureHelp: { signatureInformation: { parameterInformation: { labelOffsetSupport: true } } },
+          signatureHelp: {
+            signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
+          },
         },
         window: { showDocument: { support: true } },
       },
@@ -138,7 +140,10 @@ export class Tinymist {
       const status = await readFile(`/proc/${this.child.pid}/status`, "utf8");
       const kb = Number(/VmRSS:\s+(\d+)/.exec(status)?.[1] ?? 0);
       if (kb / 1024 > this.o.maxMb) {
-        this.o.log.warn({ mb: Math.round(kb / 1024) }, "tinymist uses too much memory, stopping it");
+        this.o.log.warn(
+          { mb: Math.round(kb / 1024) },
+          "tinymist uses too much memory, stopping it",
+        );
         this.child.kill("SIGKILL");
       }
     } catch {}
@@ -149,7 +154,9 @@ export class Tinymist {
     for (;;) {
       const head = this.buffer.indexOf("\r\n\r\n");
       if (head < 0) return;
-      const length = Number(/content-length: (\d+)/i.exec(this.buffer.toString("latin1", 0, head))?.[1]);
+      const length = Number(
+        /content-length: (\d+)/i.exec(this.buffer.toString("latin1", 0, head))?.[1],
+      );
       const end = head + 4 + length;
       if (this.buffer.length < end) return;
       const message = JSON.parse(this.buffer.toString("utf8", head + 4, end)) as Message;

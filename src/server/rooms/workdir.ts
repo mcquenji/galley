@@ -3,7 +3,8 @@ import path from "node:path";
 import { dirName, isDiagramPath } from "../../shared/doc.js";
 import { drawioForTypst } from "../typst/diagram.js";
 
-export type DiskFile = { kind: "text"; text: string } | { kind: "blob"; hash: string } | { kind: "folder" };
+export type DiskFile =
+  { kind: "text"; text: string } | { kind: "blob"; hash: string } | { kind: "folder" };
 
 /** The project's files on disk, for the Typst tools. A copy: the database has the originals. */
 export class Workdir {
@@ -37,7 +38,11 @@ export class Workdir {
     }
     for (const [rel, file] of files) {
       const stamp =
-        file.kind === "text" ? `text:${file.text}` : file.kind === "blob" ? `blob:${file.hash}` : "folder:";
+        file.kind === "text"
+          ? `text:${file.text}`
+          : file.kind === "blob"
+            ? `blob:${file.hash}`
+            : "folder:";
       if (this.written.get(rel) === stamp) continue;
       const full = path.join(this.root, rel);
       if (file.kind === "folder") await mkdir(full, { recursive: true });

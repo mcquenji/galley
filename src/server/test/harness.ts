@@ -218,10 +218,10 @@ export async function connectAgent(s: TestServer, cookie: string, scope: string)
     redirect: "manual",
   });
   // Scripts (fetch) get the address as JSON, a browser gets a redirect.
-  const next =
-    auth.headers.get("location") ?? ((await auth.json()) as { url?: string }).url ?? "";
+  const next = auth.headers.get("location") ?? ((await auth.json()) as { url?: string }).url ?? "";
   const consentUrl = new URL(next, s.base);
-  if (consentUrl.pathname !== "/consent") throw new Error(`no consent page: ${auth.status} ${consentUrl}`);
+  if (consentUrl.pathname !== "/consent")
+    throw new Error(`no consent page: ${auth.status} ${consentUrl}`);
   const consent = await fetch(`${s.base}/api/auth/oauth2/consent`, {
     method: "POST",
     headers,

@@ -19,7 +19,9 @@ export class Starters {
     if (!this.cache) {
       const out: (Starter & { order: number })[] = [];
       for (const slug of await readdir(this.dir).catch(() => [])) {
-        const raw = await readFile(path.join(this.dir, slug, "starter.json"), "utf8").catch(() => null);
+        const raw = await readFile(path.join(this.dir, slug, "starter.json"), "utf8").catch(
+          () => null,
+        );
         if (raw) out.push({ slug, ...JSON.parse(raw) });
       }
       this.cache = out.sort((a, b) => a.order - b.order);

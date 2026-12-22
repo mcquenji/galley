@@ -2,8 +2,8 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
-import { compose } from "./compose.js";
 import { deleteUnusedClients } from "./auth/connections.js";
+import { compose } from "./compose.js";
 import { createDb, runMigrations } from "./db/index.js";
 import { loadEnv } from "./env.js";
 import { createLogger } from "./logger.js";
@@ -37,9 +37,12 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) =>
 ) as Server;
 mountSockets(server, deps);
 deps.versions.start();
-const cleanup = setInterval(() => {
-  void deleteUnusedClients(db).catch((err) => log.error({ err }, "cleanup failed"));
-}, 6 * 60 * 60_000);
+const cleanup = setInterval(
+  () => {
+    void deleteUnusedClients(db).catch((err) => log.error({ err }, "cleanup failed"));
+  },
+  6 * 60 * 60_000,
+);
 
 // Containers are stopped with SIGTERM: save every open document first.
 for (const signal of ["SIGTERM", "SIGINT"] as const)

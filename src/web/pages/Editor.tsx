@@ -1,0 +1,1024 @@
+import type { EditorView } from "@codemirror/view";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
+import {
+  AlignLeft,
+  ArrowLeft,
+  Bold,
+  Download,
+  Eye,
+  FileArchive,
+  FolderTree as FilesIcon,
+  FileText,
+  Heading,
+  History as HistoryIcon,
+  ImagePlus,
+  Images,
+  Italic,
+  List,
+  MoreHorizontal,
+  PanelLeft,
+  PenLine,
+  Redo2,
+  RotateCw,
+  Shapes,
+  Sigma,
+  Undo2,
+  UserPlus,
+} from "lucide-react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Button as AriaButton, MenuSection, MenuTrigger, Separator } from "react-aria-components";
+import type { UndoManager } from "yjs";
+import {
+  baseName,
+  cleanPath,
+  dirName,
+  extension,
+  type FileEntry,
+  isDiagramPath,
+  isFontPath,
+  isImagePath,
+} from "../../shared/doc";
+import type { Diagnostic } from "../../shared/protocol";
+import { CodeEditor, insertText, offsetAt, prefixLines, wrap } from "../editor/CodeEditor";
+import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
+import { type FileActions, FileTree, join } from "../editor/FileTree";
+import { Outline } from "../editor/Outline";
+import { PreviewPane } from "../editor/PreviewPane";
+import { ShareDialog } from "../editor/ShareDialog";
+import { api, download, messageOf } from "../lib/api";
+import { type Peer, Session, type SessionState, useSession } from "../lib/session";
+import { setTheme, stored, type Theme, useMedia, useTheme } from "../lib/theme";
+import {
+  Avatar,
+  Button,
+  cx,
+  Field,
+  IconButton,
+  Item,
+  MenuList,
+  Register,
+  Sheet,
+  toast,
+} from "../ui/controls";
+
+type Pane = "files" | "write" | "preview";
+
+export function EditorPage() {
+  const { id } = useParams({ from: "/app/p/$id" });
+  const { me } = useRouteContext({ from: "/app" });
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    const s = new Session(id, me);
+    setSession(s);
+    return () => {
+      setSession(null);
+      s.close();
+    };
+  }, [id, me]);
+  return session ? <Editor key={session.id} session={session} /> : null;
+}
+
+function Editor({ session }: { session: Session }) {
+  const id = session.id;
+  const state = useSession(session);
+  const client = useQueryClient();
+  const { me } = useRouteContext({ from: "/app" });
+  const wide = useMedia("(min-width: 900px)");
+  const [pane, setPane] = useState<Pane>("write");
+  const [sidebar, setSidebar] = useState(sidebarStore.get() === "open");
+  const [split, setSplit] = useState(() => Number(splitStore.get()) || 50);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [problems, setProblems] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [diagram, setDiagram] = useState<string | null>(null);
+  const view = useRef<EditorView | null>(null);
+  const jump = useRef<{ file: string; at: (v: EditorView) => number } | null>(null);
+  const readOnly = state.role === "viewer";
+  const { files, main, diagnostics } = state;
+  const file = files.find((f) => f.id === chosen && f.kind !== "folder") ?? main;
+
+  useEffect(() => {
+    document.title = state.name ? `${state.name} - Galley` : "Galley";
+    return () => {
+      document.title = "Galley";
+    };
+  }, [state.name]);
+  useEffect(() => session.setOpenFile(file?.id ?? null), [session, file?.id]);
+  useEffect(() => {
+    session.onVersions = () => void client.invalidateQueries({ queryKey: ["versions", id] });
+    return () => void client.invalidateQueries({ queryKey: ["library"] });
+  }, [session, client, id]);
+  useEffect(() => {
+    if (!state.unsent) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [state.unsent]);
+
+  // ── Moving around ──────────────────────────────────────────────────────
+
+  const go = useCallback((v: EditorView, at: number) => {
+    v.dispatch({
+      selection: { anchor: Math.min(at, v.state.doc.length) },
+      effects: [],
+      scrollIntoView: true,
+    });
+    v.focus();
+  }, []);
+  /** Opens a file, at a place if one is given. */
+  const open = useCallback(
+    (fileId: string, at?: (v: EditorView) => number) => {
+      setPane("write");
+      if (at && fileId === file?.id && view.current) return go(view.current, at(view.current));
+      jump.current = at ? { file: fileId, at } : null;
+      setChosen(fileId);
+    },
+    [file?.id, go],
+  );
+  const onView = useCallback(
+    (v: EditorView | null) => {
+      view.current = v;
+      const j = jump.current;
+      if (v && j) {
+        jump.current = null;
+        requestAnimationFrame(() => go(v, j.at(v)));
+      }
+    },
+    [go],
+  );
+  useEffect(() => {
+    session.onGoto = (g) => open(g.fileId, (v) => offsetAt(v.state.doc, g));
+  }, [session, open]);
+
+  const reveal = useCallback(() => {
+    const v = view.current;
+    if (!v || !file) return;
+    session
+      .request("reveal", session.position(file.id, v.state.selection.main.head))
+      .catch(() => {});
+  }, [session, file]);
+  const definition = (offset: number) => {
+    if (!file) return;
+    session
+      .request("definition", session.position(file.id, offset))
+      .then((d) => d && open(d.fileId, (v) => offsetAt(v.state.doc, d)))
+      .catch(() => {});
+  };
+  const format = () => {
+    const v = view.current;
+    if (!v || !file || readOnly) return;
+    session
+      .request("format", { fileId: file.id })
+      .then((r) => {
+        const now = v.state.doc.toString();
+        if (!r || r.text === now) return;
+        // Only what differs, so cursors stay where they are.
+        let from = 0;
+        while (from < now.length && now[from] === r.text[from]) from++;
+        let end = 0;
+        while (
+          end < Math.min(now.length, r.text.length) - from &&
+          now[now.length - 1 - end] === r.text[r.text.length - 1 - end]
+        )
+          end++;
+        v.dispatch({
+          changes: {
+            from,
+            to: now.length - end,
+            insert: r.text.slice(from, r.text.length - end),
+          },
+          userEvent: "input.format",
+        });
+      })
+      .catch((e) => toast(messageOf(e), "error"));
+  };
+
+  // ── Files ──────────────────────────────────────────────────────────────
+
+  const upload = async (folder: string, list: File[]) => {
+    const paths: string[] = [];
+    for (const f of list) {
+      try {
+        const name = f.name.replace(/[\\/:*?"<>|]/g, "-") || "file";
+        const path = freeName(files, join(folder, name));
+        const r = await api.put<{ id: string; path?: string }>(
+          `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
+          f,
+        );
+        paths.push(r.path ?? path);
+      } catch (e) {
+        toast(`${f.name}: ${messageOf(e)}`, "error");
+      }
+    }
+    return paths;
+  };
+  /** A path as the open file has to write it. */
+  const relative = (path: string) => {
+    const here = file ? dirName(file.path) : "";
+    return !here ? path : path.startsWith(`${here}/`) ? path.slice(here.length + 1) : `/${path}`;
+  };
+  const insertFiles = async (list: File[]) => {
+    const paths = await upload(list.every((f) => isImagePath(f.name)) ? "images" : "", list);
+    const source = paths.map((p) =>
+      isImagePath(p) ? `#image("${relative(p)}")` : `"${relative(p)}"`,
+    );
+    return source.length ? source.join("\n") : null;
+  };
+  const pickImages = () => {
+    const input = Object.assign(document.createElement("input"), {
+      type: "file",
+      multiple: true,
+      accept: "image/*",
+    });
+    input.onchange = async () => {
+      const source = await insertFiles([...(input.files ?? [])]);
+      if (source && view.current) insertText(view.current, source);
+    };
+    input.click();
+  };
+  const newDiagram = async (folder: string, insert: boolean) => {
+    const path = freeName(files, join(folder, "diagram.drawio.svg"));
+    try {
+      await api.put(
+        `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
+        new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" }),
+      );
+      if (insert && view.current) insertText(view.current, `#image("${relative(path)}")`);
+      setDiagram(path);
+    } catch (e) {
+      toast(messageOf(e), "error");
+    }
+  };
+  const openDiagram = (written: string) => {
+    const path = cleanPath(
+      written.startsWith("/")
+        ? written
+        : new URL(written, `http://x/${file ? encodeURI(file.path) : ""}`).pathname,
+    );
+    const found = files.find((f) => f.path === (path && decodeURIComponent(path)));
+    if (found) setDiagram(found.path);
+    else toast(`There is no diagram at "${written}".`, "error");
+  };
+  const actions: FileActions = {
+    open: (fileId) => open(fileId),
+    create: async (path, folder) => {
+      const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
+        path,
+        text: folder ? null : "",
+      });
+      if (!folder) open(r.id);
+    },
+    diagram: (folder) => void newDiagram(folder, false),
+    upload: async (folder, list) => void (await upload(folder, list)),
+    move: async (from, to) => {
+      try {
+        await api.post(`/projects/${id}/move`, { from, to });
+      } catch (e) {
+        toast(messageOf(e), "error");
+        throw e;
+      }
+    },
+    remove: async (path) => void (await api.post(`/projects/${id}/remove`, { path })),
+    setMain: async (path) => {
+      await api.post(`/projects/${id}/main`, { path }).catch((e) => toast(messageOf(e), "error"));
+    },
+    download: (f) => {
+      const a = document.createElement("a");
+      a.download = baseName(f.path);
+      a.href =
+        f.kind === "blob"
+          ? `${blobUrl(id, f)}&download`
+          : URL.createObjectURL(new Blob([session.text(f.id)?.toString() ?? ""]));
+      a.click();
+    },
+  };
+
+  const diagramFile = diagram ? files.find((f) => f.path === diagram) : undefined;
+  const errors = diagnostics.filter((d) => d.severity === "error").length;
+  const warnings = diagnostics.length - errors;
+  const openPeer = (p: Peer) => p.file && open(p.file);
+
+  if (state.closed) return <Closed reason={state.closed} />;
+
+  const tree = (
+    <div className="flex h-full flex-col gap-3 overflow-y-auto bg-surface p-2">
+      <FileTree
+        files={files}
+        main={main}
+        current={file?.id ?? null}
+        peers={state.peers}
+        readOnly={readOnly}
+        actions={actions}
+      />
+      {file?.kind === "text" && extension(file.path) === "typ" && (
+        <Outline session={session} file={file} onOpen={(at) => open(file.id, () => at)} />
+      )}
+    </div>
+  );
+  const isTyp = file?.kind === "text" && extension(file.path) === "typ";
+  const code = (
+    <section aria-label="Source" className="flex h-full min-w-0 flex-col bg-surface">
+      <div className="flex h-11 shrink-0 items-center border-b border-line pr-1.5 pl-1.5 pointer-coarse:h-12">
+        {wide && (
+          <IconButton
+            label={sidebar ? "Hide files" : "Show files"}
+            onPress={() => {
+              sidebarStore.set(sidebar ? "closed" : "open");
+              setSidebar(!sidebar);
+            }}
+          >
+            <PanelLeft />
+          </IconButton>
+        )}
+        <span className="min-w-0 flex-1 truncate px-1.5 text-sm font-medium">{file?.path}</span>
+        {readOnly && <span className="px-2 text-sm text-muted">View only</span>}
+        {isTyp && !readOnly && view && (
+          <div role="toolbar" aria-label="Write" className="flex">
+            {wide && (
+              <>
+                <Tool label="Bold (Ctrl+B)" run={() => view.current && wrap(view.current, "*")}>
+                  <Bold />
+                </Tool>
+                <Tool label="Italic (Ctrl+I)" run={() => view.current && wrap(view.current, "_")}>
+                  <Italic />
+                </Tool>
+                <Tool label="Heading" run={() => view.current && prefixLines(view.current, "= ")}>
+                  <Heading />
+                </Tool>
+                <Tool label="List" run={() => view.current && prefixLines(view.current, "- ")}>
+                  <List />
+                </Tool>
+                <Tool label="Equation" run={() => view.current && wrap(view.current, "$")}>
+                  <Sigma />
+                </Tool>
+              </>
+            )}
+            <Tool label="Insert picture" run={pickImages}>
+              <ImagePlus />
+            </Tool>
+            <Tool label="Insert diagram" run={() => void newDiagram("diagrams", true)}>
+              <Shapes />
+            </Tool>
+            <Tool label="Tidy up the source (Shift+Alt+F)" run={format}>
+              <AlignLeft />
+            </Tool>
+          </div>
+        )}
+      </div>
+      <div className="min-h-0 flex-1">
+        {!state.loaded ? (
+          <div className="grid h-full place-items-center">
+            <Register state="working" className="size-10" />
+          </div>
+        ) : !file ? (
+          <div className="p-8 text-muted">This project has no files. Add one under Files.</div>
+        ) : file.kind === "text" ? (
+          <CodeEditor
+            key={file.id}
+            session={session}
+            file={file}
+            readOnly={readOnly}
+            diagnostics={diagnostics.filter((d) => d.fileId === file.id)}
+            onView={onView}
+            onPoint={() => wide && reveal()}
+            onReveal={() => {
+              setPane("preview");
+              reveal();
+            }}
+            onFormat={format}
+            onDefinition={definition}
+            onFiles={insertFiles}
+            onDiagram={openDiagram}
+          />
+        ) : (
+          <BlobView
+            project={id}
+            file={file}
+            readOnly={readOnly}
+            onEdit={() => setDiagram(file.path)}
+            onDownload={() => actions.download(file)}
+          />
+        )}
+      </div>
+      {problems && (
+        <Problems
+          items={diagnostics}
+          onOpen={(d) => d.fileId && open(d.fileId, (v) => offsetAt(v.state.doc, d.from))}
+          onClose={() => setProblems(false)}
+        />
+      )}
+      {!wide && isTyp && !readOnly && (
+        <SymbolBar view={view} history={session.undoManager(file.id)} />
+      )}
+    </section>
+  );
+  const preview = <PreviewPane id={id} state={state} onReveal={reveal} />;
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-surface">
+      <header className="flex h-13 shrink-0 items-center gap-1 border-b border-line px-2">
+        <Link
+          to="/"
+          search={{}}
+          aria-label="Back to all documents"
+          className="grid size-9 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        >
+          <ArrowLeft className="size-[18px]" />
+        </Link>
+        <AriaButton
+          isDisabled={readOnly}
+          onPress={() => setRenaming(true)}
+          aria-label={`Rename ${state.name}`}
+          className="min-w-0 truncate rounded-control px-2 py-1.5 text-left text-base font-bold tracking-[-0.01em] not-disabled:hover:bg-hover"
+        >
+          {state.name || "\u00a0"}
+        </AriaButton>
+        <Status
+          state={state}
+          errors={errors}
+          warnings={warnings}
+          compact={!wide}
+          onPress={() => {
+            setPane("write");
+            setProblems(!problems || pane !== "write");
+          }}
+        />
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="flex -space-x-1.5">
+            {uniquePeers(state.peers)
+              .slice(0, wide ? 5 : 2)
+              .map((p) => (
+                <AriaButton
+                  key={p.client}
+                  onPress={() => openPeer(p)}
+                  aria-label={`Go to ${p.name}`}
+                  className="rounded-full ring-2 ring-surface"
+                >
+                  <Avatar person={p} />
+                </AriaButton>
+              ))}
+          </div>
+          {wide && (
+            <>
+              <Link
+                to="/p/$id/history"
+                params={{ id }}
+                search={{}}
+                className="inline-flex h-9 items-center gap-2 rounded-control px-3 text-sm font-medium hover:bg-hover"
+              >
+                <HistoryIcon className="size-4" /> History
+              </Link>
+              <Button look="quiet" onPress={() => setSharing(true)}>
+                <UserPlus /> Share
+              </Button>
+            </>
+          )}
+          <ExportMenu id={id} compact={!wide} />
+          <MoreMenu id={id} compact={!wide} onShare={() => setSharing(true)} />
+        </div>
+      </header>
+      {state.status === "offline" && (
+        <p role="status" className="bg-yellow-tint px-4 py-2 text-sm text-yellow">
+          {state.unsent
+            ? "You are offline. Keep this tab open: your changes are sent as soon as the connection is back."
+            : "You are offline. Trying to connect again…"}
+        </p>
+      )}
+
+      {wide ? (
+        <div className="flex min-h-0 flex-1">
+          {sidebar && <aside className="w-60 shrink-0 border-r border-line">{tree}</aside>}
+          <Split value={split} onChange={setSplit} left={code} right={preview} />
+        </div>
+      ) : (
+        <>
+          <div className="relative min-h-0 flex-1">
+            <Shown when={pane === "files"}>{tree}</Shown>
+            <Shown when={pane === "write"}>{code}</Shown>
+            <Shown when={pane === "preview"}>{preview}</Shown>
+          </div>
+          <nav
+            aria-label="Views"
+            className="flex shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]"
+          >
+            <Tab active={pane === "files"} onPress={() => setPane("files")} icon={<FilesIcon />}>
+              Files
+            </Tab>
+            <Tab active={pane === "write"} onPress={() => setPane("write")} icon={<PenLine />}>
+              Write
+            </Tab>
+            <Tab active={pane === "preview"} onPress={() => setPane("preview")} icon={<Eye />}>
+              Preview
+            </Tab>
+          </nav>
+        </>
+      )}
+
+      {sharing && (
+        <ShareDialog
+          project={{ id, name: state.name, role: state.role }}
+          meId={me.id}
+          onClose={() => setSharing(false)}
+        />
+      )}
+      {renaming && <RenameDialog id={id} name={state.name} onClose={() => setRenaming(false)} />}
+      {diagram && diagramFile && !readOnly && (
+        <DiagramEditor
+          key={diagram}
+          path={diagram}
+          source={blobUrl(id, diagramFile)}
+          save={async (svg) => {
+            await api.put(`/projects/${id}/upload?path=${encodeURIComponent(diagram)}`, svg);
+          }}
+          onClose={() => setDiagram(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+const sidebarStore = stored<"open" | "closed">("files", "open");
+const splitStore = stored<string>("split", "50");
+const blobUrl = (project: string, f: FileEntry) =>
+  `/api/projects/${project}/blob/${f.hash}?name=${encodeURIComponent(baseName(f.path))}`;
+const uniquePeers = (peers: Peer[]) => [...new Map(peers.map((p) => [p.id, p])).values()];
+
+/** The path itself, or with a number before the ending when it is taken. */
+function freeName(files: FileEntry[], path: string) {
+  const taken = new Set(files.map((f) => f.path.toLowerCase()));
+  const folder = dirName(path);
+  const [, stem = "file", ending = ""] =
+    /^(.+?)((?:\.drawio)?\.[^.]*)?$/i.exec(baseName(path)) ?? [];
+  for (let n = 1; ; n++) {
+    const p = join(folder, n === 1 ? `${stem}${ending}` : `${stem}-${n}${ending}`);
+    if (!taken.has(p.toLowerCase())) return p;
+  }
+}
+
+function Tool({ label, run, children }: { label: string; run: () => void; children: ReactNode }) {
+  return (
+    <IconButton label={label} onPress={run} className="size-8 pointer-coarse:size-10">
+      {children}
+    </IconButton>
+  );
+}
+
+function Shown({ when, children }: { when: boolean; children: ReactNode }) {
+  // Hidden panes keep their size, so the preview does not lose its place.
+  return (
+    <div inert={!when} className={cx("absolute inset-0", !when && "invisible")}>
+      {children}
+    </div>
+  );
+}
+
+function Tab({
+  active,
+  onPress,
+  icon,
+  children,
+}: {
+  active: boolean;
+  onPress: () => void;
+  icon: ReactNode;
+  children: string;
+}) {
+  return (
+    <AriaButton
+      onPress={onPress}
+      {...(active ? { "aria-current": "page" as const } : {})}
+      className={cx(
+        "flex h-13 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium [&_svg]:size-5",
+        active ? "text-cyan" : "text-muted",
+      )}
+    >
+      {icon}
+      {children}
+    </AriaButton>
+  );
+}
+
+function Status({
+  state,
+  errors,
+  warnings,
+  compact,
+  onPress,
+}: {
+  state: SessionState;
+  errors: number;
+  warnings: number;
+  compact: boolean;
+  onPress: () => void;
+}) {
+  const starting = state.preview.state === "starting" || !state.loaded;
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const [mark, text] = starting
+    ? (["working", "Starting"] as const)
+    : errors
+      ? (["error", count(errors, "error")] as const)
+      : warnings
+        ? (["warning", count(warnings, "warning")] as const)
+        : (["good", "No problems"] as const);
+  return (
+    <AriaButton
+      onPress={onPress}
+      isDisabled={starting}
+      aria-label={`${text}. Show the list of problems`}
+      className="flex h-9 shrink-0 items-center gap-2 rounded-control px-2 text-sm font-medium not-disabled:hover:bg-hover pointer-coarse:h-11"
+    >
+      <Register state={mark} />
+      <span
+        className={cx(
+          mark === "error" ? "text-magenta" : mark === "warning" ? "text-yellow" : "text-muted",
+        )}
+      >
+        {compact ? errors || warnings || "" : text}
+      </span>
+    </AriaButton>
+  );
+}
+
+function Problems({
+  items,
+  onOpen,
+  onClose,
+}: {
+  items: Diagnostic[];
+  onOpen: (d: Diagnostic) => void;
+  onClose: () => void;
+}) {
+  return (
+    <section
+      aria-label="Problems"
+      className="flex max-h-[40%] shrink-0 flex-col border-t border-line"
+    >
+      <div className="flex h-10 shrink-0 items-center justify-between pr-1.5 pl-3.5">
+        <h2 className="text-sm font-bold">Problems</h2>
+        <Button look="quiet" className="h-8 pointer-coarse:h-10" onPress={onClose}>
+          Hide
+        </Button>
+      </div>
+      <ul className="overflow-y-auto pb-2">
+        {items.length === 0 && (
+          <li className="px-3.5 pb-1 text-sm text-muted">Typst found nothing to complain about.</li>
+        )}
+        {items.map((d, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the list is replaced as a whole
+          <li key={i}>
+            <button
+              type="button"
+              disabled={!d.fileId}
+              onClick={() => onOpen(d)}
+              className="flex w-full gap-3 px-3.5 py-2 text-left text-sm enabled:hover:bg-hover"
+            >
+              <span
+                aria-hidden="true"
+                className={cx(
+                  "mt-1.5 size-2 shrink-0 rounded-full",
+                  d.severity === "error" ? "bg-magenta" : "bg-yellow",
+                )}
+              />
+              <span className="min-w-0">
+                <span className="block break-words whitespace-pre-wrap">{d.message}</span>
+                <span className="text-muted">
+                  {d.path}, line {d.from.line + 1}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Characters that take several taps on a phone keyboard. */
+const SYMBOLS = [
+  "#",
+  "=",
+  "$",
+  "*",
+  "_",
+  "-",
+  "+",
+  "/",
+  "(",
+  "[",
+  "{",
+  '"',
+  "@",
+  "<",
+  "\\",
+  ":",
+  "&",
+  "^",
+];
+const PAIRS: Record<string, string> = {
+  $: "$",
+  "*": "*",
+  _: "_",
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  '"': '"',
+  "<": ">",
+};
+function SymbolBar({
+  view,
+  history,
+}: {
+  view: { current: EditorView | null };
+  history: UndoManager | undefined;
+}) {
+  // The keyboard would close if a tap here took the focus.
+  const press = (run: (v: EditorView) => void) => ({
+    onPointerDown: (e: ReactPointerEvent) => e.preventDefault(),
+    onClick: () => view.current && run(view.current),
+  });
+  const key =
+    "grid h-11 min-w-11 shrink-0 place-items-center rounded-control font-mono text-lg active:bg-hover";
+  return (
+    <div
+      role="toolbar"
+      aria-label="Symbols"
+      className="flex shrink-0 overflow-x-auto border-t border-line px-1 [scrollbar-width:none]"
+    >
+      <button type="button" aria-label="Undo" className={key} {...press(() => history?.undo())}>
+        <Undo2 className="size-5" />
+      </button>
+      <button type="button" aria-label="Redo" className={key} {...press(() => history?.redo())}>
+        <Redo2 className="size-5" />
+      </button>
+      {SYMBOLS.map((s) => (
+        <button
+          key={s}
+          type="button"
+          className={key}
+          {...press((v) => {
+            const close = PAIRS[s];
+            if (close) wrap(v, s, close);
+            else insertText(v, s);
+          })}
+        >
+          {s}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Split({
+  value,
+  onChange,
+  left,
+  right,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  left: ReactNode;
+  right: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const set = (v: number) => {
+    const next = Math.min(80, Math.max(20, v));
+    onChange(next);
+    splitStore.set(String(Math.round(next)));
+  };
+  return (
+    <div ref={box} className="flex min-w-0 flex-1">
+      <div style={{ width: `${value}%` }} className="min-w-0">
+        {left}
+      </div>
+      <div
+        role="separator"
+        aria-label="Width of the source"
+        aria-orientation="vertical"
+        aria-valuenow={Math.round(value)}
+        aria-valuemin={20}
+        aria-valuemax={80}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") set(value - 2);
+          if (e.key === "ArrowRight") set(value + 2);
+        }}
+        onDoubleClick={() => set(50)}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDragging(true);
+        }}
+        onPointerMove={(e) => {
+          const r = box.current?.getBoundingClientRect();
+          if (dragging && r) set(((e.clientX - r.left) / r.width) * 100);
+        }}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        className={cx(
+          "relative w-px shrink-0 cursor-col-resize touch-none bg-line after:absolute after:inset-y-0 after:-left-1.5 after:z-10 after:w-3 hover:bg-cyan",
+          dragging && "bg-cyan",
+        )}
+      />
+      {/* The preview is a frame and would swallow the pointer while dragging. */}
+      <div className={cx("min-w-0 flex-1", dragging && "pointer-events-none")}>{right}</div>
+    </div>
+  );
+}
+
+function BlobView({
+  project,
+  file,
+  readOnly,
+  onEdit,
+  onDownload,
+}: {
+  project: string;
+  file: FileEntry;
+  readOnly: boolean;
+  onEdit: () => void;
+  onDownload: () => void;
+}) {
+  const image = isImagePath(file.path);
+  const size = file.size ?? 0;
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-5 overflow-auto bg-table p-6">
+      {image ? (
+        <img
+          src={blobUrl(project, file)}
+          alt={baseName(file.path)}
+          className="max-h-[70%] max-w-full bg-white object-contain p-2"
+        />
+      ) : (
+        <p className="max-w-sm text-center text-muted">
+          {isFontPath(file.path)
+            ? "This font can be used in the document: set it by its family name."
+            : "This file cannot be shown here."}
+        </p>
+      )}
+      <div className="flex gap-2">
+        {isDiagramPath(file.path) && !readOnly && (
+          <Button look="primary" onPress={onEdit}>
+            <Shapes /> Edit diagram
+          </Button>
+        )}
+        <Button onPress={onDownload}>
+          <Download /> Download (
+          {size > 1e6 ? `${(size / 1e6).toFixed(1)} MB` : `${Math.ceil(size / 1e3)} kB`})
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ExportMenu({ id, compact }: { id: string; compact: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const run = (format: string) => {
+    setBusy(true);
+    download(`/projects/${id}/export?format=${format}`)
+      .then((name) => toast(`Saved as ${name}`))
+      .catch((e) => toast(messageOf(e), "error"))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <MenuTrigger>
+      {compact ? (
+        <IconButton label="Export" isDisabled={busy}>
+          <Download />
+        </IconButton>
+      ) : (
+        <Button look="primary" isDisabled={busy}>
+          <Download /> {busy ? "Exporting…" : "Export"}
+        </Button>
+      )}
+      <MenuList label="Export">
+        <Item icon={<FileText />} onAction={() => run("pdf")}>
+          PDF
+        </Item>
+        <Item
+          icon={<Eye />}
+          onAction={() => window.open(`/api/projects/${id}/export?format=pdf&inline`, "_blank")}
+        >
+          Open PDF in a new tab
+        </Item>
+        <Item icon={<Images />} onAction={() => run("png")}>
+          PNG pictures
+        </Item>
+        <Item icon={<Images />} onAction={() => run("svg")}>
+          SVG pictures
+        </Item>
+        <Item icon={<FileArchive />} onAction={() => run("zip")}>
+          All files (ZIP)
+        </Item>
+      </MenuList>
+    </MenuTrigger>
+  );
+}
+
+function MoreMenu({ id, compact, onShare }: { id: string; compact: boolean; onShare: () => void }) {
+  const theme = useTheme();
+  const navigate = useNavigate();
+  const themeKeys = useMemo(() => [theme], [theme]);
+  return (
+    <MenuTrigger>
+      <IconButton label="More">
+        <MoreHorizontal />
+      </IconButton>
+      <MenuList label="More">
+        {compact ? (
+          <Item icon={<UserPlus />} onAction={onShare}>
+            Share
+          </Item>
+        ) : null}
+        {compact ? (
+          <Item
+            icon={<HistoryIcon />}
+            onAction={() => void navigate({ to: "/p/$id/history", params: { id }, search: {} })}
+          >
+            History
+          </Item>
+        ) : null}
+        <Item
+          icon={<RotateCw />}
+          onAction={() =>
+            void api.post(`/projects/${id}/restart`).catch((e) => toast(messageOf(e), "error"))
+          }
+        >
+          Restart preview
+        </Item>
+        <Separator className="my-1 h-px bg-line" />
+        <MenuSection
+          aria-label="Appearance"
+          selectionMode="single"
+          selectedKeys={themeKeys}
+          onSelectionChange={(k) => setTheme([...k][0] as Theme)}
+        >
+          <Item id="system">Same as device</Item>
+          <Item id="light">Light</Item>
+          <Item id="dark">Dark</Item>
+        </MenuSection>
+      </MenuList>
+    </MenuTrigger>
+  );
+}
+
+function RenameDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const [value, setValue] = useState(name);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Sheet title="Rename document" isOpen onClose={onClose}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          api
+            .patch(`/projects/${id}`, { name: value })
+            .then(onClose, (err) => setError(messageOf(err)));
+        }}
+      >
+        <Field
+          label="Name"
+          value={value}
+          onChange={setValue}
+          autoFocus
+          error={error}
+          hint="Exports are named after the title set in the document. Without one, this name is used."
+        />
+        <Button type="submit" look="primary" isDisabled={!value.trim()}>
+          Save
+        </Button>
+      </form>
+    </Sheet>
+  );
+}
+
+function Closed({ reason }: { reason: string }) {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
+      <Register state="error" className="size-10" />
+      <h1 className="text-2xl font-extrabold tracking-[-0.02em]">This document was closed</h1>
+      <p className="text-muted">{reason}</p>
+      <div className="flex gap-2">
+        <Button look="primary" onPress={() => window.location.reload()}>
+          Open it again
+        </Button>
+        <Link
+          to="/"
+          search={{}}
+          className="inline-flex h-9 items-center rounded-control border border-line bg-raised px-3.5 text-sm font-medium hover:bg-hover pointer-coarse:h-11"
+        >
+          All documents
+        </Link>
+      </div>
+    </main>
+  );
+}

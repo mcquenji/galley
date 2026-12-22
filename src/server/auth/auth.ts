@@ -8,12 +8,7 @@ import { createAuthMiddleware } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
 import { type Db, schema } from "../db/index.js";
 import { type AccessService, DENY_MESSAGES, ZITADEL_PROVIDER_ID } from "./access.js";
-import {
-  ACCESS_TOKEN_TTL_S,
-  mcpResource,
-  OAUTH_SCOPES,
-  REFRESH_TOKEN_TTL_S,
-} from "./scopes.js";
+import { ACCESS_TOKEN_TTL_S, mcpResource, OAUTH_SCOPES, REFRESH_TOKEN_TTL_S } from "./scopes.js";
 import { zitadelScopes } from "./zitadel.js";
 
 const isLocalCallback = (u: URL) =>

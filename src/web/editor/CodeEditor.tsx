@@ -1,0 +1,333 @@
+import {
+  acceptCompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from "@codemirror/autocomplete";
+import { defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
+import { type Diagnostic as CmDiagnostic, lintKeymap, setDiagnostics } from "@codemirror/lint";
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { EditorSelection, EditorState, Prec, type Text } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+} from "@codemirror/view";
+import { useEffect, useRef } from "react";
+import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
+import * as Y from "yjs";
+import { extension, type FileEntry } from "../../shared/doc";
+import type { Diagnostic } from "../../shared/protocol";
+import type { Session } from "../lib/session";
+import { languageServer, typstSyntax } from "./language";
+
+export interface CodeEditorProps {
+  session: Session;
+  file: FileEntry;
+  readOnly: boolean;
+  diagnostics: Diagnostic[];
+  onView: (view: EditorView | null) => void;
+  /** The user put the cursor somewhere by pointing at it. */
+  onPoint: () => void;
+  onReveal: () => void;
+  onFormat: () => void;
+  onDefinition: (offset: number) => void;
+  /** Uploads files and returns the source that shows them. */
+  onFiles: (files: File[]) => Promise<string | null>;
+  onDiagram: (path: string) => void;
+}
+
+/** Where the user was in each file, while the project is open. */
+const places = new Map<string, { anchor: number; top: number }>();
+
+export function CodeEditor(props: CodeEditorProps) {
+  const { session, file, readOnly, diagnostics } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const live = useRef(props);
+  live.current = props;
+  const text = session.text(file.id);
+  const typst = extension(file.path) === "typ";
+
+  useEffect(() => {
+    if (!host.current || !text) return;
+    const place = places.get(file.id);
+    const doc = text.toString();
+    const v = new EditorView({
+      parent: host.current,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: Math.min(place?.anchor ?? 0, doc.length) },
+        extensions: [
+          Prec.high(
+            keymap.of([
+              // The browser would offer to save the page. Galley saves by itself.
+              { key: "Mod-s", run: () => true, preventDefault: true },
+              { key: "Mod-j", run: () => did(live.current.onReveal()) },
+              { key: "Shift-Alt-f", run: () => did(live.current.onFormat()) },
+              {
+                key: "F12",
+                run: (e) => did(live.current.onDefinition(e.state.selection.main.head)),
+              },
+              { key: "Tab", run: acceptCompletion },
+              ...(typst
+                ? [
+                    { key: "Mod-b", run: (e: EditorView) => wrap(e, "*") },
+                    { key: "Mod-i", run: (e: EditorView) => wrap(e, "_") },
+                  ]
+                : []),
+            ]),
+          ),
+          lineNumbers(),
+          highlightActiveLineGutter(),
+          highlightActiveLine(),
+          highlightSpecialChars(),
+          highlightSelectionMatches(),
+          drawSelection(),
+          dropCursor(),
+          EditorState.allowMultipleSelections.of(true),
+          EditorState.readOnly.of(readOnly),
+          indentUnit.of("  "),
+          indentOnInput(),
+          bracketMatching(),
+          closeBrackets(),
+          search({ top: true }),
+          EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ "aria-label": `Source of ${file.path}` }),
+          keymap.of([
+            ...yUndoManagerKeymap,
+            ...closeBracketsKeymap,
+            ...completionKeymap,
+            ...searchKeymap,
+            ...foldKeymap,
+            ...lintKeymap,
+            ...defaultKeymap,
+            indentWithTab,
+          ]),
+          typst ? [typstSyntax(), languageServer(session, file.id)] : [],
+          diagramButtons((path) => live.current.onDiagram(path)),
+          yCollab(text, session.awareness, { undoManager: session.undoManager(file.id) ?? false }),
+          EditorView.domEventHandlers({
+            mousedown(e, view) {
+              if (e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
+              const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+              if (pos === null) return false;
+              live.current.onDefinition(pos);
+              return true;
+            },
+            paste(e, view) {
+              const files = [...(e.clipboardData?.files ?? [])];
+              // Text copied from an office app brings a picture of itself along.
+              if (!files.length || e.clipboardData?.getData("text/plain")) return false;
+              void insertFiles(view, files, view.state.selection.main.head);
+              return true;
+            },
+            drop(e, view) {
+              const files = [...(e.dataTransfer?.files ?? [])];
+              if (!files.length) return false;
+              e.preventDefault();
+              const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+              void insertFiles(view, files, pos ?? view.state.selection.main.head);
+              return true;
+            },
+          }),
+          EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged)
+              places.set(file.id, {
+                anchor: u.state.selection.main.head,
+                top: places.get(file.id)?.top ?? 0,
+              });
+            if (u.transactions.some((tr) => tr.isUserEvent("select.pointer")))
+              live.current.onPoint();
+          }),
+        ],
+      }),
+    });
+    const insertFiles = async (view: EditorView, files: File[], at: number) => {
+      if (live.current.readOnly) return;
+      // The place moves along when someone types above it during the upload.
+      const mark = Y.createRelativePositionFromTypeIndex(text, at);
+      const source = await live.current.onFiles(files);
+      if (!source || !view.dom.isConnected) return;
+      const pos =
+        Y.createAbsolutePositionFromRelativePosition(mark, session.doc)?.index ??
+        view.state.doc.length;
+      view.dispatch({
+        changes: { from: pos, insert: source },
+        selection: { anchor: pos + source.length },
+        userEvent: "input.paste",
+      });
+      view.focus();
+    };
+    view.current = v;
+    live.current.onView(v);
+    const top = place?.top;
+    if (top) requestAnimationFrame(() => (v.scrollDOM.scrollTop = top));
+    const remember = () =>
+      places.set(file.id, {
+        anchor: v.state.selection.main.head,
+        top: v.scrollDOM.scrollTop,
+      });
+    v.scrollDOM.addEventListener("scroll", remember, { passive: true });
+    if (window.matchMedia("(pointer: fine)").matches) v.focus();
+    return () => {
+      live.current.onView(null);
+      view.current = null;
+      v.destroy();
+    };
+  }, [session, text, file.id, file.path, typst, readOnly]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new editor needs its marks again
+  useEffect(() => {
+    const v = view.current;
+    if (!v) return;
+    v.dispatch(
+      setDiagnostics(
+        v.state,
+        diagnostics.map((d) => toCm(v.state.doc, d)),
+      ),
+    );
+  }, [diagnostics, file.id, text, readOnly]);
+
+  return <div ref={host} className="h-full min-h-0 overflow-hidden" />;
+}
+
+export function offsetAt(doc: Text, p: { line: number; character: number }) {
+  if (p.line >= doc.lines) return doc.length;
+  const line = doc.line(p.line + 1);
+  return Math.min(line.to, line.from + p.character);
+}
+function toCm(doc: Text, d: Diagnostic): CmDiagnostic {
+  const from = offsetAt(doc, d.from);
+  return {
+    from,
+    to: Math.max(from, offsetAt(doc, d.to)),
+    severity: d.severity,
+    message: d.message,
+  };
+}
+
+/** Puts markers around the selection, or takes them away again. */
+export function wrap(view: EditorView, open: string, close = open) {
+  if (view.state.readOnly) return false;
+  view.dispatch(
+    view.state.changeByRange((r) => {
+      const { state } = view;
+      const outer =
+        state.sliceDoc(r.from - open.length, r.from) === open &&
+        state.sliceDoc(r.to, r.to + close.length) === close;
+      if (outer)
+        return {
+          changes: [
+            { from: r.from - open.length, to: r.from },
+            { from: r.to, to: r.to + close.length },
+          ],
+          range: EditorSelection.range(r.from - open.length, r.to - open.length),
+        };
+      return {
+        changes: [
+          { from: r.from, insert: open },
+          { from: r.to, insert: close },
+        ],
+        range: EditorSelection.range(r.from + open.length, r.to + open.length),
+      };
+    }),
+    { userEvent: "input", scrollIntoView: true },
+  );
+  view.focus();
+  return true;
+}
+
+/** Starts the selected lines with a marker, or takes it away again. */
+export function prefixLines(view: EditorView, marker: string) {
+  const { state } = view;
+  if (state.readOnly) return;
+  const { from, to } = state.selection.main;
+  const first = state.doc.lineAt(from).number;
+  const last = state.doc.lineAt(to).number;
+  const lines = Array.from({ length: last - first + 1 }, (_, i) => state.doc.line(first + i));
+  const on = lines.every((l) => l.text.startsWith(marker));
+  view.dispatch({
+    changes: lines.map((l) =>
+      on ? { from: l.from, to: l.from + marker.length } : { from: l.from, insert: marker },
+    ),
+    userEvent: "input",
+  });
+  view.focus();
+}
+
+export function insertText(view: EditorView, text: string, cursor = text.length) {
+  if (view.state.readOnly) return;
+  const { from, to } = view.state.selection.main;
+  view.dispatch({
+    changes: { from, to, insert: text },
+    selection: { anchor: from + cursor },
+    userEvent: "input",
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+// ── "Edit" next to every diagram ─────────────────────────────────────────
+
+class DiagramButton extends WidgetType {
+  constructor(
+    readonly path: string,
+    readonly open: (path: string) => void,
+  ) {
+    super();
+  }
+  override eq(o: DiagramButton) {
+    return o.path === this.path;
+  }
+  toDOM() {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cm-diagram-button";
+    b.textContent = "Edit diagram";
+    b.onclick = () => this.open(this.path);
+    return b;
+  }
+  override ignoreEvent() {
+    return true;
+  }
+}
+function diagramButtons(open: (path: string) => void) {
+  const find = (view: EditorView) => {
+    const marks = [];
+    for (const { from, to } of view.visibleRanges)
+      for (const m of view.state.sliceDoc(from, to).matchAll(/"([^"\n]+\.drawio\.svg)"/gi))
+        marks.push(
+          Decoration.widget({ widget: new DiagramButton(m[1] ?? "", open), side: 1 }).range(
+            from + m.index + m[0].length,
+          ),
+        );
+    return Decoration.set(marks);
+  };
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = find(view);
+      }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.viewportChanged) this.decorations = find(u.view);
+      }
+    },
+    { decorations: (p) => p.decorations },
+  );
+}
+
+/** Tells CodeMirror that a key was handled. */
+const did = (_: void) => true;

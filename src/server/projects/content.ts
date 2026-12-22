@@ -24,7 +24,8 @@ export type Content =
   | { kind: "ref"; hash: string; size: number }
   | { kind: "folder" };
 
-export const hashOf = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
+export const hashOf = (data: Uint8Array | string) =>
+  createHash("sha256").update(data).digest("hex");
 
 /** Text if the name says so and the bytes are valid UTF-8, else a binary file. */
 export function contentOf(path: string, data: Uint8Array): Content {
@@ -85,7 +86,8 @@ export function checkFiles(files: Iterable<[string, Uint8Array]>): Map<string, C
     seen.add(path.toLowerCase());
     if (data.length > MAX_FILE) throw new UserError(413, `"${path}" is larger than 25 MB.`);
     total += data.length;
-    if (total > MAX_PROJECT) throw new UserError(413, "These files are larger than 200 MB in total.");
+    if (total > MAX_PROJECT)
+      throw new UserError(413, "These files are larger than 200 MB in total.");
     if (seen.size > MAX_FILES) throw new UserError(413, "A project can have up to 1000 files.");
     out.set(path, raw.endsWith("/") ? { kind: "folder" } : contentOf(path, data));
   }
@@ -110,12 +112,16 @@ export async function readZip(data: Uint8Array): Promise<Map<string, Content>> {
       (err, files) => (err ? reject(err) : resolve(files)),
     ),
   ).catch((e) => {
-    throw e instanceof UserError ? e : new UserError(422, "This file is not a readable ZIP archive.");
+    throw e instanceof UserError
+      ? e
+      : new UserError(422, "This file is not a readable ZIP archive.");
   });
   let list = Object.entries(entries).filter(([p]) => !p.startsWith("__MACOSX/"));
   const first = list[0]?.[0].split("/")[0];
   if (first && list.every(([p]) => p.startsWith(`${first}/`)))
-    list = list.map(([p, d]): [string, Uint8Array] => [p.slice(first.length + 1), d]).filter(([p]) => p);
+    list = list
+      .map(([p, d]): [string, Uint8Array] => [p.slice(first.length + 1), d])
+      .filter(([p]) => p);
   return checkFiles(list);
 }
 

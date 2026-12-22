@@ -1,12 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import {
-  filesMap,
-  listFiles,
-  type Manifest,
-  mainFile,
-  metaMap,
-  setText,
-} from "../../shared/doc.js";
+import { listFiles, type Manifest, mainFile, metaMap, setText } from "../../shared/doc.js";
 import type { VersionDetail, VersionInfo } from "../../shared/protocol.js";
 import type { Db } from "../db/index.js";
 import { blob, project, version } from "../db/schema/index.js";
@@ -15,7 +9,6 @@ import type { Logger } from "../logger.js";
 import { Edit, type Room } from "../rooms/room.js";
 import type { Rooms } from "../rooms/rooms.js";
 import { hashOf, newEntry } from "./content.js";
-import { randomUUID } from "node:crypto";
 
 type Kind = VersionInfo["kind"];
 
@@ -61,7 +54,12 @@ export class Versions {
   }
 
   /** Stores the current state. An automatic version that changes nothing is skipped. */
-  async create(room: Room, kind: Kind, name: string | null, by?: string): Promise<VersionInfo | null> {
+  async create(
+    room: Room,
+    kind: Kind,
+    name: string | null,
+    by?: string,
+  ): Promise<VersionInfo | null> {
     const files = listFiles(room.doc);
     const manifest: Manifest = { main: mainFile(room.doc, files)?.path ?? null, files: {} };
     const texts = new Map<string, Uint8Array>();
@@ -79,7 +77,11 @@ export class Versions {
     await room.save();
     const created = await this.db.transaction(async (tx) => {
       const [p] = await tx
-        .select({ authors: project.pendingAuthors, state: project.state, editedAt: project.editedAt })
+        .select({
+          authors: project.pendingAuthors,
+          state: project.state,
+          editedAt: project.editedAt,
+        })
         .from(project)
         .where(eq(project.id, room.id))
         .for("update");
@@ -90,7 +92,9 @@ export class Versions {
         .where(eq(version.projectId, room.id))
         .orderBy(desc(version.createdAt))
         .limit(1);
-      const [t] = await tx.execute<{ now: Date }>(sql`select clock_timestamp() as now`).then((r) => r.rows);
+      const [t] = await tx
+        .execute<{ now: Date }>(sql`select clock_timestamp() as now`)
+        .then((r) => r.rows);
       const now = new Date(t?.now ?? Date.now());
       const done = { versionedAt: now, pendingAuthors: [] };
       if (kind !== "named" && last?.checksum === checksum) {

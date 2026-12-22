@@ -20,7 +20,12 @@ export interface Exported {
   warnings: string;
 }
 
-const TYPES = { pdf: "application/pdf", png: "image/png", svg: "image/svg+xml", zip: "application/zip" };
+const TYPES = {
+  pdf: "application/pdf",
+  png: "image/png",
+  svg: "image/svg+xml",
+  zip: "application/zip",
+};
 
 /** Turns a project, or one of its versions, into a file named after the document's title. */
 export class Exports {
@@ -33,7 +38,11 @@ export class Exports {
   async run(
     room: Room,
     format: Format,
-    o: { versionId?: string | undefined; pages?: string | undefined; ppi?: number | undefined } = {},
+    o: {
+      versionId?: string | undefined;
+      pages?: string | undefined;
+      ppi?: number | undefined;
+    } = {},
   ): Promise<Exported> {
     const version = o.versionId ? await this.versions.get(room.id, o.versionId) : null;
     if (format === "zip") return this.source(room, version);
@@ -49,7 +58,12 @@ export class Exports {
         const { files } = await this.typst.compile(format, { ...opts, ppi: o.ppi ?? 200 });
         const only = files.length === 1 ? files[0] : undefined;
         if (only)
-          return { name: `${name}.${format}`, type: TYPES[format], data: only, warnings: pdf.warnings };
+          return {
+            name: `${name}.${format}`,
+            type: TYPES[format],
+            data: only,
+            warnings: pdf.warnings,
+          };
         const width = String(files.length).length;
         return {
           name: `${name}.zip`,

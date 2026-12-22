@@ -116,8 +116,10 @@ export class TypstCli {
           o.root,
         );
         const messages = stderr.replaceAll(`${o.root}/`, "").trim();
-        if (timedOut) throw new CompileError("Compiling took longer than a minute and was stopped.");
-        if (code !== 0) throw new CompileError(messages || "Typst could not compile this document.");
+        if (timedOut)
+          throw new CompileError("Compiling took longer than a minute and was stopped.");
+        if (code !== 0)
+          throw new CompileError(messages || "Typst could not compile this document.");
         const names = (await readdir(out)).sort();
         const files = await Promise.all(names.map((n) => readFile(path.join(out, n))));
         return { files, warnings: messages };
@@ -169,7 +171,13 @@ export function fileNameFrom(title: string) {
 
 /** RFC 6266, with a plain fallback for old clients. */
 export function contentDisposition(name: string, inline = false) {
-  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "");
-  const utf8 = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  const ascii = name
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7e]/g, "")
+    .replace(/["\\]/g, "");
+  const utf8 = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16)}`,
+  );
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${utf8}`;
 }
