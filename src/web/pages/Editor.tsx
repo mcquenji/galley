@@ -322,7 +322,8 @@ function Editor({ session }: { session: Session }) {
     return (
       <Closed
         reason={state.closed}
-        save={state.unsent && file?.kind === "text" ? () => actions.download(file) : null}
+        unsaved={state.unsent ? files.filter((f) => session.unsentFiles.has(f.id)) : []}
+        download={actions.download}
       />
     );
 
@@ -1023,18 +1024,33 @@ function RenameDialog({ id, name, onClose }: { id: string; name: string; onClose
   );
 }
 
-/** `save`: downloads the open file, if its last changes did not make it. */
-function Closed({ reason, save }: { reason: string; save: (() => void) | null }) {
+/** `unsaved`: the files whose last changes did not make it. */
+function Closed({
+  reason,
+  unsaved,
+  download,
+}: {
+  reason: string;
+  unsaved: FileEntry[];
+  download: (f: FileEntry) => void;
+}) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
       <Register state="error" className="size-10" />
       <h1 className="text-2xl font-extrabold tracking-[-0.02em]">This document was closed</h1>
       <p className="text-muted">{reason}</p>
-      {save && (
-        <p role="alert" className="flex flex-col items-start gap-3 bg-yellow-tint p-4 text-yellow">
-          Your last changes were not saved. Download your copy of the open file before you go on.
-          <Button onPress={save}>Download my copy</Button>
-        </p>
+      {unsaved.length > 0 && (
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-3 bg-yellow-tint p-4 text-yellow"
+        >
+          <p>Your last changes were not saved. Download your copy before you go on.</p>
+          {unsaved.map((f) => (
+            <Button key={f.id} onPress={() => download(f)}>
+              Download {baseName(f.path)}
+            </Button>
+          ))}
+        </div>
       )}
       <div className="flex gap-2">
         <Button look="primary" onPress={() => window.location.reload()}>

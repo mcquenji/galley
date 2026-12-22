@@ -72,11 +72,11 @@ test("a full project can still be opened again and shortened", () => {
 });
 
 test("tells new text from what is there already", () => {
-  const { doc, guard, send } = setup();
+  const { doc, guard, open, send } = setup();
   expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
   expect(guard.isNews(send((d) => text(d).insert(0, "x")))).toBe(true);
   expect(guard.isNews(Y.encodeStateAsUpdate(doc))).toBe(false);
-  const late = send((d) => text(d).insert(0, "y"));
+  const late = open()((d) => text(d).insert(0, "y"));
   doc.on("update", (u: Uint8Array) => guard.follow(u));
   filesMap(doc).delete("a");
   expect(guard.isNews(late)).toBe(true);

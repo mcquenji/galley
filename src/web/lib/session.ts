@@ -60,6 +60,8 @@ export class Session {
   private changes = 0;
   private confirmed = 0;
   private confirming = false;
+  /** The files that hold unconfirmed changes. */
+  readonly unsentFiles = new Set<string>();
   /** The server has been told what it was missing when this connection began. */
   private answered = false;
   private readonly waiting = new Map<
@@ -101,7 +103,8 @@ export class Session {
       }
     });
     // Text edits do not change the list of files, only edits to the entries do.
-    filesMap(this.doc).observeDeep((events) => {
+    filesMap(this.doc).observeDeep((events, transaction) => {
+      if (transaction.origin !== this) for (const e of events) this.unsentFiles.add(`${e.path[0]}`);
       if (events.some((e) => !(e.target instanceof Y.Text))) this.readFiles();
     });
     metaMap(this.doc).observe(() => this.readFiles());
@@ -232,8 +235,10 @@ export class Session {
     this.confirming = false;
     if (!ok) return;
     this.confirmed = upTo;
-    if (this.confirmed === this.changes) this.set({ unsent: false });
-    else void this.confirm();
+    if (this.confirmed === this.changes) {
+      this.unsentFiles.clear();
+      this.set({ unsent: false });
+    } else void this.confirm();
   }
 
   /** Waits until the server has all changes. False if that takes too long. */
