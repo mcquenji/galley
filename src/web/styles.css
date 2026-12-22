@@ -163,6 +163,12 @@
 .register .k {
   stroke: var(--ink);
 }
+.register[data-state="logo"] .c {
+  transform: translate(-1.5px, -1.2px);
+}
+.register[data-state="logo"] .m {
+  transform: translate(1.5px, 1.2px);
+}
 .register[data-state="working"] .c {
   animation: drift-c 0.9s ease-in-out infinite alternate;
 }
@@ -223,14 +229,14 @@
   outline: none;
 }
 .cm-scroller {
-  font-family: var(--font-mono);
-  font-size: var(--code-size, 14px);
-  line-height: 1.65;
+  font-family: var(--font-mono) !important;
+  font-size: 14px;
+  line-height: 1.65 !important;
   overscroll-behavior: contain;
 }
 .cm-content {
   caret-color: var(--cyan);
-  padding-block: 12px 40vh;
+  padding-block: 20px 40vh;
 }
 .cm-line {
   padding-inline: 6px 16px;
@@ -415,6 +421,10 @@
   font-size: 0.92em;
 }
 @media (pointer: coarse) {
+  /* Safari zooms into anything editable that is smaller. */
+  .cm-scroller {
+    font-size: 16px;
+  }
   .cm-lineNumbers .cm-gutterElement {
     padding-inline: 8px 4px;
   }

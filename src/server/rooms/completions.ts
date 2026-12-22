@@ -22,8 +22,19 @@ export function toCompletions(result: unknown, text: string, offset: number): Co
   const items = Array.isArray(result)
     ? (result as LspItem[])
     : ((result as { items?: LspItem[] } | null)?.items ?? []);
+  // Tinymist offers "table", "table.bracket" and "table.paren". People expect the call first.
+  const called = new Set(
+    items.flatMap((i) => (i.label.endsWith(".paren") ? [i.label.slice(0, -6)] : [])),
+  );
+  const order = (i: LspItem) => {
+    const [name = "", variant] = i.label.split(/\.(?=(?:paren|bracket)$)/);
+    if (!called.has(name)) return i.sortText ?? i.label;
+    const first = items.find((x) => x.label === name)?.sortText ?? i.sortText ?? i.label;
+    return `${first}${variant === "paren" ? 0 : variant ? 1 : 2}`;
+  };
   return items
-    .toSorted((a, b) => (a.sortText ?? a.label).localeCompare(b.sortText ?? b.label))
+    .map((i) => ({ ...i, sortText: order(i), ...callVariant(i) }))
+    .toSorted((a, b) => a.sortText.localeCompare(b.sortText))
     .slice(0, MAX_ITEMS)
     .map((i) => {
       const range = i.textEdit?.range ?? i.textEdit?.insert;
@@ -45,4 +56,11 @@ export function toCompletions(result: unknown, text: string, offset: number): Co
         retrigger: Boolean(i.command?.command.includes("riggerSuggest")),
       };
     });
+}
+
+/** "table.paren" is shown as "table()" and found by typing "table". */
+function callVariant(i: LspItem) {
+  const m = /^(.+)\.(paren|bracket)$/.exec(i.label);
+  if (!m?.[1] || !i.textEdit?.newText.startsWith(m[1])) return {};
+  return { label: `${m[1]}${m[2] === "paren" ? "()" : "[]"}`, filterText: m[1] };
 }

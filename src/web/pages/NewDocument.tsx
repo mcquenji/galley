@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { FileArchive, Search } from "lucide-react";
-import { type ReactNode, useDeferredValue, useRef, useState } from "react";
+import { useDeferredValue, useRef, useState } from "react";
 import { api, libraryQuery, messageOf } from "../lib/api";
-import { Button, cx, Field, Notice, Sheet } from "../ui/controls";
+import { Button, Field, Notice, Sheet } from "../ui/controls";
 import { refreshLibrary, Thumbnail, thumbnailOf } from "./Library";
 import { ShareToggle } from "./ProjectMenu";
 
@@ -81,7 +81,7 @@ export function NewDocument({
   const starters = (data?.starters ?? []).filter((s) =>
     `${s.name} ${s.description}`.toLowerCase().includes(q),
   );
-  const option = (s: Source, label: string, about: string, picture: ReactNode) => (
+  const option = (s: Source, label: string, about: string, src: string | null) => (
     <label key={keyOf(s)} className="block cursor-pointer">
       <input
         type="radio"
@@ -90,14 +90,8 @@ export function NewDocument({
         checked={keyOf(source) === keyOf(s)}
         onChange={() => pick(s, label)}
       />
-      <div
-        className={cx(
-          "rounded-md peer-focus-visible:outline-2 peer-focus-visible:outline-offset-12 peer-focus-visible:outline-cyan",
-          keyOf(source) === keyOf(s) &&
-            "[&_.sheet]:before:transform-none [&_.sheet]:before:opacity-100",
-        )}
-      >
-        {picture}
+      <div className="rounded-md peer-focus-visible:outline-2 peer-focus-visible:outline-offset-12 peer-focus-visible:outline-cyan">
+        <Thumbnail src={src} picked={keyOf(source) === keyOf(s)} />
         <span className="mt-3.5 block truncate text-sm font-semibold">{label}</span>
         <span className="line-clamp-2 text-xs text-muted">{about}</span>
       </div>
@@ -141,22 +135,16 @@ export function NewDocument({
             <ShareToggle value={shared} onChange={setShared} />
           </div>
         )}
-        <fieldset className="-mx-3 max-h-[46dvh] overflow-y-auto px-3 py-3">
+        <fieldset className="-mx-3 max-h-[52dvh] overflow-y-auto px-3 py-3">
           <legend className="sr-only">Start from</legend>
           <div className="grid grid-cols-2 gap-x-7 gap-y-7 sm:grid-cols-4 lg:grid-cols-5">
-            {!q &&
-              option(
-                { from: "blank" },
-                "Blank page",
-                "An empty main.typ",
-                <Thumbnail src={null} />,
-              )}
+            {!q && option({ from: "blank" }, "Blank page", "An empty main.typ", null)}
             {own.map((t) =>
               option(
                 { from: "project", id: t.id },
                 t.name,
                 t.description || (t.role === "owner" ? "Your template" : `By ${t.owner.name}`),
-                <Thumbnail src={thumbnailOf(t)} />,
+                thumbnailOf(t),
               ),
             )}
             {starters.map((s) =>
@@ -164,7 +152,7 @@ export function NewDocument({
                 { from: "starter", slug: s.slug },
                 s.name,
                 s.description,
-                <Thumbnail src={`/api/starters/${s.slug}`} />,
+                `/api/starters/${s.slug}`,
               ),
             )}
             {search.length > 1 &&
@@ -173,9 +161,7 @@ export function NewDocument({
                   { from: "universe", name: t.name },
                   t.name,
                   t.description,
-                  <Thumbnail
-                    src={`https://packages.typst.org/preview/thumbnails/${t.name}-${t.version}-small.webp`}
-                  />,
+                  `https://packages.typst.org/preview/thumbnails/${t.name}-${t.version}-small.webp`,
                 ),
               )}
           </div>

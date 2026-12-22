@@ -63,7 +63,7 @@ export function ShareDialog({
                     <Avatar person={p} />
                     <PersonText person={p} />
                     <Button
-                      isDisabled={change.isPending}
+                      isPending={change.isPending}
                       onPress={() => {
                         setMember(p.id, "editor");
                         setQuery("");
@@ -95,7 +95,6 @@ export function ShareDialog({
                   <select
                     aria-label={`Access for ${m.name}`}
                     value={m.role}
-                    disabled={change.isPending}
                     onChange={(e) =>
                       setMember(
                         m.id,
@@ -136,7 +135,7 @@ export function ShareDialog({
                   )}
                   {role === "owner" ? (
                     <Button
-                      isDisabled={change.isPending}
+                      isPending={change.isPending}
                       onPress={() =>
                         change.mutate(async () => {
                           const { token } = await api.put<{ token: string | null }>(

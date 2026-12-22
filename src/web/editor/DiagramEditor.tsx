@@ -37,6 +37,7 @@ export function DiagramEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: opened once; saving changes the address
   useEffect(() => {
     let timer: number | undefined;
+    let patience: number | undefined;
     let dirty = false;
     let busy = false;
     let leaving = false;
@@ -54,9 +55,19 @@ export function DiagramEditor({
       busy = true;
       dirty = false;
       setState("saving");
-      post({ action: "export", format: "xmlsvg", spin: false });
+      post({ action: "export", format: "xmlsvg" });
+      patience = window.setTimeout(() => failed("draw.io did not answer."), 20_000);
+    };
+    const failed = (why: string) => {
+      busy = false;
+      dirty = true;
+      leaving = false;
+      if (gone) return;
+      setState("failed");
+      toast(`The diagram could not be saved. ${why}`, "error");
     };
     const store = async (data: string) => {
+      window.clearTimeout(patience);
       try {
         // "data:image/svg+xml;base64,…"
         const svg = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) =>
@@ -69,12 +80,7 @@ export function DiagramEditor({
         if (dirty) exportNow();
         else if (leaving) live.current.onClose();
       } catch (e) {
-        busy = false;
-        dirty = true;
-        leaving = false;
-        if (gone) return;
-        setState("failed");
-        toast(`The diagram could not be saved. ${(e as Error).message}`, "error");
+        failed((e as Error).message);
       }
     };
     const listen = (e: MessageEvent) => {
@@ -89,7 +95,7 @@ export function DiagramEditor({
         post({ action: "configure", config: { defaultFonts: ["Helvetica", "Times New Roman"] } });
       else if (m.event === "init")
         load.then(
-          (xml) => post({ action: "load", autosave: 1, xml, title: baseName(path) }),
+          (xml) => post({ action: "load", autosave: 1, xml }),
           (err: Error) => {
             toast(err.message, "error");
             live.current.onClose();
@@ -112,6 +118,7 @@ export function DiagramEditor({
     return () => {
       gone = true;
       window.clearTimeout(timer);
+      window.clearTimeout(patience);
       window.removeEventListener("message", listen);
     };
   }, []);

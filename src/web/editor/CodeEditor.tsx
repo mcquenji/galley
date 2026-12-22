@@ -330,4 +330,4 @@ function diagramButtons(open: (path: string) => void) {
 }
 
 /** Tells CodeMirror that a key was handled. */
-const did = (_: void) => true;
+const did = (_: unknown) => true;

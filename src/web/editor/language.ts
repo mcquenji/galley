@@ -6,7 +6,7 @@ import {
   snippet,
   startCompletion,
 } from "@codemirror/autocomplete";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, indentService, syntaxHighlighting } from "@codemirror/language";
 import { type Extension, StateEffect, StateField } from "@codemirror/state";
 import {
   EditorView,
@@ -20,13 +20,13 @@ import { tags as t } from "@lezer/highlight";
 import {
   typst_lezer,
   typstLezerFoldService,
-  typstLezerIndentService,
   typstLezerListKeymap,
   typstTags,
 } from "codemirror-lang-typst/lezer";
 import type { CompletionItem } from "../../shared/protocol";
 import type { Session } from "../lib/session";
 import { renderMarkdown } from "./markdown";
+import { toSnippet } from "./snippet";
 
 const colors = HighlightStyle.define([
   { tag: t.comment, color: "var(--code-comment)", fontStyle: "italic" },
@@ -45,32 +45,30 @@ const colors = HighlightStyle.define([
   { tag: t.invalid, color: "var(--magenta)" },
 ]);
 
+/** As deep as the line before, one step deeper after an opening bracket. */
+const indentation = indentService.of((cx, pos) => {
+  const line = cx.state.doc.lineAt(pos);
+  const before =
+    cx.simulatedBreak === null
+      ? line.number > 1
+        ? cx.state.doc.line(line.number - 1).text
+        : ""
+      : line.text.slice(0, Math.max(0, cx.simulatedBreak - line.from));
+  const depth = cx.countColumn(before, before.search(/\S|$/));
+  if (/[([{]\s*$/.test(before)) return depth + cx.unit;
+  return cx.simulatedBreak === null && /^\s*[)\]}]/.test(line.text)
+    ? Math.max(0, depth - cx.unit)
+    : depth;
+});
+
 /** Syntax only. Completions and problems come from the language server. */
 export const typstSyntax = (): Extension => [
   typst_lezer().language,
   syntaxHighlighting(colors),
   typstLezerFoldService,
-  typstLezerIndentService,
+  indentation,
   typstLezerListKeymap,
 ];
-
-/** Language servers write `$1` and `${1:x}`, CodeMirror reads `${1}` and `${1:x}`. */
-export function toSnippet(lsp: string) {
-  let fields = 0;
-  const template = lsp.replace(
-    /\\([$}\\])|\$\{(\d+)(?::([^{}]*))?\}|\$(\d+)|([#$])\{/g,
-    (all, escaped, n1, text, n2, literal) => {
-      if (escaped) return escaped === "}" ? "\\}" : escaped;
-      if (literal) return `${literal}\\{`;
-      const n = n1 ?? n2;
-      if (n === undefined) return all;
-      fields++;
-      // $0 is where the cursor ends up last.
-      return `\${${n === "0" ? 99 : n}${text ? `:${text}` : ""}}`;
-    },
-  );
-  return { template, fields };
-}
 
 const WORD = /[\p{L}\p{N}_-]+$/u;
 const TRIGGERS = '#@."/:(,<';
@@ -105,8 +103,7 @@ function toOption(item: CompletionItem, shift: number, rank: number): Completion
     apply(view, completion, from, to) {
       const start = from + shift;
       const end = Math.min(view.state.doc.length, to + item.after);
-      const s = item.snippet ? toSnippet(item.insert) : { template: "", fields: 0 };
-      if (item.snippet) snippet(s.template)(view, completion, start, end);
+      if (item.snippet) snippet(toSnippet(item.insert))(view, completion, start, end);
       else
         view.dispatch({
           changes: { from: start, to: end, insert: item.insert },

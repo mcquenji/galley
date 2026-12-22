@@ -55,7 +55,7 @@ export function SignIn() {
       >
         <pre className="absolute top-[14%] left-[7%] font-mono text-[15px] leading-[2.1] text-muted">
           <span className="text-(--code-function)">#set</span>
-          {" page(columns: 2)\n"}
+          {" text(size: 15pt)\n"}
           <span className="font-bold text-ink">= Heat in a rod</span>
           {"\nThe temperature follows\n"}
           <span className="text-(--code-math)">
@@ -63,45 +63,11 @@ export function SignIn() {
           </span>
           {"\nwith "}
           <span className="text-(--code-math)">$alpha$</span>
-          {" from @fig:rod."}
+          {" from @rod."}
         </pre>
         <div className="sheet picked absolute top-[20%] left-[46%] w-[58%]">
-          <div className="paper aspect-[1/1.414] p-[9%] text-[#111] [font-family:'Libertinus_Serif',Georgia,serif]">
-            <p className="text-[clamp(1.2rem,2.1vw,2rem)] font-bold">Heat in a rod</p>
-            <p className="mt-3 text-[clamp(0.9rem,1.25vw,1.2rem)]">The temperature follows</p>
-            <math display="block" className="my-6 text-[clamp(1.1rem,1.8vw,1.7rem)]">
-              <mfrac>
-                <mrow>
-                  <mi>∂</mi>
-                  <mi>u</mi>
-                </mrow>
-                <mrow>
-                  <mi>∂</mi>
-                  <mi>t</mi>
-                </mrow>
-              </mfrac>
-              <mo>=</mo>
-              <mi>α</mi>
-              <mfrac>
-                <mrow>
-                  <msup>
-                    <mi>∂</mi>
-                    <mn>2</mn>
-                  </msup>
-                  <mi>u</mi>
-                </mrow>
-                <mrow>
-                  <mi>∂</mi>
-                  <msup>
-                    <mi>x</mi>
-                    <mn>2</mn>
-                  </msup>
-                </mrow>
-              </mfrac>
-            </math>
-            <p className="text-[clamp(0.9rem,1.25vw,1.2rem)]">
-              with <i>α</i> from Figure 1.
-            </p>
+          <div className="paper">
+            <img src="/sample.svg" alt="" className="block w-full" />
           </div>
         </div>
       </div>

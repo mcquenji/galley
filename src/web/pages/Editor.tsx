@@ -962,9 +962,9 @@ function MoreMenu({ id, compact, onShare }: { id: string; compact: boolean; onSh
           selectedKeys={themeKeys}
           onSelectionChange={(k) => setTheme([...k][0] as Theme)}
         >
-          <Item id="system">Same as device</Item>
-          <Item id="light">Light</Item>
-          <Item id="dark">Dark</Item>
+          <Item id="system">Theme of the device</Item>
+          <Item id="light">Light theme</Item>
+          <Item id="dark">Dark theme</Item>
         </MenuSection>
       </MenuList>
     </MenuTrigger>

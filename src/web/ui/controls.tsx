@@ -245,10 +245,11 @@ export function Avatar({
  * the page is up to date, and drift apart while it is being set or broken.
  */
 export function Register({
-  state = "good",
+  state = "logo",
   className,
 }: {
-  state?: "good" | "working" | "error" | "warning";
+  /** "logo" is the mark by itself, a hair out of register so its colors show. */
+  state?: "logo" | "good" | "working" | "error" | "warning";
   className?: string;
 }) {
   const plate = (

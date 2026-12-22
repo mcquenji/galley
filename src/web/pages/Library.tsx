@@ -264,7 +264,11 @@ export function Library() {
         )}
 
         {data && shown.length === 0 ? (
-          <Empty view={q ? "search" : view} hasFolders={subfolders.length > 0} />
+          <Empty
+            view={q ? "search" : view}
+            inFolder={folder !== null}
+            hasFolders={subfolders.length > 0}
+          />
         ) : (
           <ul className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(min(42%,190px),1fr))] gap-x-6 gap-y-9 sm:gap-x-10">
             {shown.map((p) => (
@@ -392,9 +396,9 @@ function Account({ name, id, compact }: { name: string; id: string; compact?: bo
             selectedKeys={[theme]}
             onSelectionChange={(k) => setTheme([...k][0] as Theme)}
           >
-            <Item id="system">Same as device</Item>
-            <Item id="light">Light</Item>
-            <Item id="dark">Dark</Item>
+            <Item id="system">Theme of the device</Item>
+            <Item id="light">Light theme</Item>
+            <Item id="dark">Dark theme</Item>
           </MenuSection>
           <Separator className="my-1 h-px bg-line" />
           <Item icon={<Plug />} onAction={() => void navigate({ to: "/connect" })}>
@@ -409,11 +413,11 @@ function Account({ name, id, compact }: { name: string; id: string; compact?: bo
   );
 }
 
-export function Thumbnail({ src }: { src: string | null }) {
+export function Thumbnail({ src, picked }: { src: string | null; picked?: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
     <div className="flex aspect-[1/1.32] w-full items-end justify-center [container-type:inline-size]">
-      <div className="sheet">
+      <div className={cx("sheet", picked && "picked")}>
         <div className="paper">
           {src && !failed ? (
             <img
@@ -491,7 +495,15 @@ function Document({
   );
 }
 
-function Empty({ view, hasFolders }: { view: View | "search" | undefined; hasFolders: boolean }) {
+function Empty({
+  view,
+  inFolder,
+  hasFolders,
+}: {
+  view: View | "search" | undefined;
+  inFolder: boolean;
+  hasFolders: boolean;
+}) {
   const [title, text] =
     view === "search"
       ? ["No document matches", "Search looks at names, titles and owners, in every folder."]
@@ -507,7 +519,7 @@ function Empty({ view, hasFolders }: { view: View | "search" | undefined; hasFol
             : hasFolders
               ? ["No documents outside folders", "Start one here, or open a folder."]
               : [
-                  "This folder is empty",
+                  inFolder ? "This folder is empty" : "No documents yet",
                   "Start with a blank page, a template, or a ZIP from typst.app.",
                 ];
   return (

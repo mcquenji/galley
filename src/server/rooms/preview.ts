@@ -30,17 +30,23 @@ const SCRIPT = `
     if (e.source !== parent) return;
     const m = e.data || {};
     if (m.type === "zoom") zoom(m.dir);
-    if (m.type === "fit") for (let i = 0; i < 40 && Math.abs(scale() - 1) > 0.02; i++) zoom(scale() > 1 ? -1 : 1);
+    if (m.type === "fit") fit();
     if (m.type === "theme") {
       root.style.setProperty("--table", m.table);
       root.style.setProperty("--thumb", m.thumb);
       root.classList.toggle("dim", !!m.dim);
     }
   });
-  let last = "";
+  // Where there is room, the table shows around the page.
+  const fit = () => {
+    for (let i = 0; i < 40 && Math.abs(scale() - 1) > 0.02; i++) zoom(scale() > 1 ? -1 : 1);
+    if (innerWidth > 500) zoom(-1);
+  };
+  let last = "", fresh = true;
   const report = () => {
     const pages = [...document.querySelectorAll("#typst-app .typst-page")];
     if (!pages.length) return;
+    if (fresh) { fresh = false; fit(); }
     const mid = innerHeight / 2;
     let current = 1;
     pages.forEach((p, i) => { if (p.getBoundingClientRect().top <= mid) current = i + 1; });

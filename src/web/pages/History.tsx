@@ -90,7 +90,9 @@ export function HistoryPage() {
                     v === selected ? "bg-cyan-tint" : "hover:bg-hover",
                   )}
                 >
-                  <span className="w-12 shrink-0 text-muted tabular-nums">{time(v.createdAt)}</span>
+                  <span className="w-16 shrink-0 whitespace-nowrap text-muted tabular-nums">
+                    {time(v.createdAt)}
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className={cx("block truncate", v.name ? "font-semibold" : "")}>
                       {labelOf(v)}
