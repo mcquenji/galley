@@ -90,17 +90,10 @@ export function patchPreviewPage(html: string, socketUrl: string) {
 }
 
 /** Connects a browser's preview to the language server's preview of the same project. */
-export function proxyPreview(
-  room: Room,
-  ws: WebSocket,
-  connection: string,
-  log: Logger,
-  onClose: () => void,
-) {
+export function proxyPreview(room: Room, ws: WebSocket, connection: string, log: Logger) {
   const port = room.preview?.port;
   if (!port) {
     ws.close(1013, "preview not ready");
-    onClose();
     return;
   }
   const upstream = new WebSocket(`ws://127.0.0.1:${port}/`, {
@@ -130,7 +123,6 @@ export function proxyPreview(
     done = true;
     ws.close();
     upstream.close();
-    onClose();
   };
   ws.on("close", end);
   ws.on("error", end);

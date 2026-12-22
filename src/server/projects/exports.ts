@@ -20,6 +20,9 @@ export interface Exported {
   warnings: string;
 }
 
+/** Pictures are drawn one per page, so a long document would fill the disk. */
+const MAX_PICTURES = 300;
+
 const TYPES = {
   pdf: "application/pdf",
   png: "image/png",
@@ -55,6 +58,8 @@ export class Exports {
         const name = fileNameFrom(pdf.title ?? room.name);
         if (format === "pdf")
           return { name: `${name}.pdf`, type: TYPES.pdf, data: pdf.pdf, warnings: pdf.warnings };
+        if ((pdf.pages ?? 0) > MAX_PICTURES)
+          throw new UserError(422, `Choose up to ${MAX_PICTURES} pages, such as "1-100".`);
         const { files } = await this.typst.compile(format, { ...opts, ppi: o.ppi ?? 200 });
         const only = files.length === 1 ? files[0] : undefined;
         if (only)
@@ -105,8 +110,14 @@ export class Exports {
       for (const f of room.files())
         out[f.kind === "folder" ? `${f.path}/` : f.path] =
           f.kind === "folder" ? new Uint8Array() : await this.projects.read(room, f);
+    // A document that does not compile, or has no title, goes by the project's name.
+    const title = await this.withTarget(
+      room,
+      version,
+      async (t) => (await this.typst.pdf(t)).title,
+    ).catch(() => null);
     return {
-      name: `${fileNameFrom(room.name)}.zip`,
+      name: `${fileNameFrom(title ?? room.name)}.zip`,
       type: TYPES.zip,
       data: writeZip(out),
       warnings: "",

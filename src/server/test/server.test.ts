@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
 import { filesMap, fileText, listFiles, singleDiff } from "../../shared/doc.js";
-import type { CompletionItem, Library, VersionInfo } from "../../shared/protocol.js";
-import { project } from "../db/schema/index.js";
+import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
+import { project, session } from "../db/schema/index.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
 
 let s: TestServer;
@@ -137,12 +137,49 @@ describe("editing together", () => {
       f.set("text", new Y.Text("bad"));
       filesMap(a.doc).set(crypto.randomUUID(), f);
     }
-    await a.request("format", { fileId: "none" });
+    await until(() => a.ws.readyState === WebSocket.CLOSED, "the editor to be closed");
     await s.deps.rooms.use(id, (room) => {
-      expect(filesMap(room.doc).size).toBe(5);
+      expect(filesMap(room.doc).size).toBe(1);
       expect(room.files().map((f) => f.path)).toEqual(["main.typ"]);
     });
-    a.ws.close();
+  });
+
+  test("a broken request ends only its own connection", async () => {
+    const id = await create({ "main.typ": "x" });
+    const a = await openEditor(s, ada.cookie, id);
+    a.ws.send("null");
+    await until(() => a.ws.readyState === WebSocket.CLOSED, "the editor to be closed");
+    const b = await openEditor(s, ada.cookie, id);
+    expect((await b.request("complete", null)).error).toBeTruthy();
+    b.ws.close();
+  });
+
+  test("signing out ends open editors", async () => {
+    const id = await create({ "main.typ": "x" });
+    const cid = await s.user("Cid");
+    await ada.json("PUT", `/projects/${id}/members/${cid.id}`, { role: "editor" });
+    const c = await openEditor(s, cid.cookie, id);
+    await s.db.delete(session).where(eq(session.userId, cid.id));
+    expect((await c.event("closed")).reason).toBe("You signed out.");
+  });
+
+  test("a project stays open until it is stored", async () => {
+    const id = await create({ "main.typ": "x" });
+    const rooms = s.deps.rooms as unknown as {
+      rooms: Map<string, { holds: number }>;
+      close(id: string, entry: unknown): Promise<void>;
+    };
+    const room = await s.deps.rooms.use(id, (r) => r);
+    // The first picture of a new project is still being drawn.
+    await until(() => rooms.rooms.get(id)?.holds === 0, "nobody to use the project");
+    const save = vi.spyOn(room, "save").mockRejectedValueOnce(new Error("no database"));
+    textOf(room.doc, "main.typ").text.insert(1, "y");
+    await rooms.close(id, rooms.rooms.get(id));
+    expect(await s.deps.rooms.peek(id)).toBe(room);
+    save.mockRestore();
+    await rooms.close(id, rooms.rooms.get(id));
+    expect(rooms.rooms.has(id)).toBe(false);
+    await s.deps.rooms.use(id, (r) => expect(textOf(r.doc, "main.typ").text.toString()).toBe("xy"));
   });
 });
 
@@ -197,7 +234,7 @@ describe("language server", () => {
     const a = await openEditor(s, ada.cookie, id);
     await a.event("preview", (e) => e.state === "ready");
     const { result } = await a.request("format", { fileId: textOf(a.doc, "main.typ").id });
-    expect(result).toEqual({ text: "#let a = 1\n" });
+    expect(result).toEqual({ base: "#let  a=1\n", text: "#let a = 1\n" });
     a.ws.close();
   });
 });
@@ -209,6 +246,10 @@ describe("exports", () => {
     expect(res.headers.get("content-type")).toBe("application/pdf");
     const name = /filename\*=UTF-8''(\S+)/.exec(res.headers.get("content-disposition") ?? "")?.[1];
     expect(decodeURIComponent(name ?? "")).toBe("Übung 3 - Wärme-Leitung.pdf");
+    const zip = await ada.api("GET", `/projects/${id}/export?format=zip`);
+    expect(decodeURIComponent(zip.headers.get("content-disposition") ?? "")).toContain(
+      "Übung 3 - Wärme-Leitung.zip",
+    );
   });
   test("fall back to the project's name, and explain errors", async () => {
     const id = await create({ "main.typ": "Hi #pagebreak() there" }, "Mein Projekt");
@@ -310,6 +351,49 @@ describe("versions", () => {
     const pdf = await ada.api("GET", `/projects/${id}/export?format=pdf&version=${all[1]?.id}`);
     expect(pdf.status).toBe(200);
     expect((await bob.api("GET", `/projects/${id}/versions/${first?.id}`)).status).toBe(404);
+  });
+});
+
+describe("versions and people typing at the same time", () => {
+  test("edits after the pause are not hidden in an automatic version", async () => {
+    const id = await create({ "main.typ": "eins" });
+    await s.deps.rooms.use(id, async (room) => {
+      // The sweep picks the project, and then someone goes on writing.
+      const save = room.save.bind(room);
+      vi.spyOn(room, "save").mockImplementationOnce(async () => {
+        textOf(room.doc, "main.typ").text.insert(4, " zwei");
+        await save();
+      });
+      await s.db
+        .update(project)
+        .set({ editedAt: new Date(Date.now() - 3_600_000) })
+        .where(eq(project.id, id));
+      await s.deps.versions.sweep();
+    });
+    expect(await ada.json("GET", `/projects/${id}/versions`)).toEqual([]);
+  });
+
+  test("restoring keeps what arrived during the backup", async () => {
+    const id = await create({ "main.typ": "alt" });
+    const v = await ada.json<VersionInfo>("POST", `/projects/${id}/versions`, { name: "Alt" });
+    await s.deps.rooms.use(id, async (room) => {
+      const save = room.save.bind(room);
+      vi.spyOn(room, "save").mockImplementationOnce(async () => {
+        await save();
+        textOf(room.doc, "main.typ").text.insert(3, " und neu");
+      });
+      await s.deps.versions.restore(room, v.id, { userId: ada.id, label: "Ada" });
+      expect(textOf(room.doc, "main.typ").text.toString()).toBe("alt");
+    });
+    const all = await ada.json<VersionInfo[]>("GET", `/projects/${id}/versions`);
+    const texts = await Promise.all(
+      all.map(async ({ id: version }) => {
+        const d = await ada.json<VersionDetail>("GET", `/projects/${id}/versions/${version}`);
+        const hash = d.manifest.files["main.typ"]?.hash ?? "";
+        return strFromU8((await s.deps.versions.contents(id, [hash])).get(hash) ?? strToU8("?"));
+      }),
+    );
+    expect(texts).toContain("alt und neu");
   });
 });
 

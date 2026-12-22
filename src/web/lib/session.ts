@@ -29,7 +29,7 @@ export interface SessionState {
   status: "connecting" | "online" | "offline";
   /** The first full copy of the project has arrived. */
   loaded: boolean;
-  /** Changes made while offline, which exist only in this tab. */
+  /** Changes that the server has not confirmed yet, so they may exist only in this tab. */
   unsent: boolean;
   role: Role;
   name: string;
@@ -56,6 +56,12 @@ export class Session {
   private timer: number | undefined;
   private nextId = 0;
   private stopped = false;
+  /** Counts this tab's changes, and up to where the server has confirmed them. */
+  private changes = 0;
+  private confirmed = 0;
+  private confirming = false;
+  /** The server has been told what it was missing when this connection began. */
+  private answered = false;
   private readonly waiting = new Map<
     number,
     { resolve: (v: never) => void; reject: (e: Error) => void }
@@ -89,7 +95,9 @@ export class Session {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin !== this) {
         this.send(SYNC, (e) => syncProtocol.writeUpdate(e, update));
-        if (this.state.status !== "online") this.set({ unsent: true });
+        this.changes++;
+        if (!this.state.unsent) this.set({ unsent: true });
+        void this.confirm();
       }
     });
     // Text edits do not change the list of files, only edits to the entries do.
@@ -163,6 +171,7 @@ export class Session {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    this.answered = false;
     ws.onopen = () => {
       this.retry = 0;
       this.set({ status: "online" });
@@ -207,6 +216,33 @@ export class Session {
     this.ws.send(encoding.toUint8Array(e) as Uint8Array<ArrayBuffer>);
   }
 
+  /**
+   * Asks the server whether it has everything, one question at a time. Changes
+   * from before this connection count only once the server's question about
+   * them has been answered.
+   */
+  private async confirm() {
+    if (this.confirming || !this.answered || this.confirmed === this.changes) return;
+    this.confirming = true;
+    const upTo = this.changes;
+    const ok = await this.request("sync", null).then(
+      () => true,
+      () => false,
+    );
+    this.confirming = false;
+    if (!ok) return;
+    this.confirmed = upTo;
+    if (this.confirmed === this.changes) this.set({ unsent: false });
+    else void this.confirm();
+  }
+
+  /** Waits until the server has all changes. False if that takes too long. */
+  async flush(ms: number) {
+    const end = Date.now() + ms;
+    while (this.state.unsent && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+    return !this.state.unsent;
+  }
+
   private onFrame(data: Uint8Array) {
     const d = decoding.createDecoder(data);
     const kind = decoding.readVarUint(d);
@@ -220,7 +256,8 @@ export class Session {
     // The answer to the server's question holds everything it does not have yet.
     if (encoding.length(reply) > 1) {
       this.ws?.send(encoding.toUint8Array(reply) as Uint8Array<ArrayBuffer>);
-      if (this.state.unsent) this.set({ unsent: false });
+      this.answered = true;
+      void this.confirm();
     }
     if (type === syncProtocol.messageYjsSyncStep2 && !this.state.loaded) {
       this.readFiles();

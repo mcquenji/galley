@@ -1,6 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
+import { Link, useBlocker, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import {
   AlignLeft,
   ArrowLeft,
@@ -118,12 +118,16 @@ function Editor({ session }: { session: Session }) {
     session.onVersions = () => void client.invalidateQueries({ queryKey: ["versions", id] });
     return () => void client.invalidateQueries({ queryKey: ["library"] });
   }, [session, client, id]);
-  useEffect(() => {
-    if (!state.unsent) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [state.unsent]);
+  // Leaving waits for the last changes to arrive, and asks if they do not.
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (session.get().closed || (await session.flush(2_000))) return false;
+      return !window.confirm(
+        "Your last changes have not reached the server. If you leave now, they are lost.\n\nLeave anyway?",
+      );
+    },
+    enableBeforeUnload: () => session.get().unsent && !session.get().closed,
+  });
 
   // ── Moving around ──────────────────────────────────────────────────────
 
@@ -174,14 +178,20 @@ function Editor({ session }: { session: Session }) {
       .then((d) => d && open(d.fileId, (v) => offsetAt(v.state.doc, d)))
       .catch(() => {});
   };
-  const format = () => {
+  const format = (tries = 3) => {
     const v = view.current;
     if (!v || !file || readOnly) return;
     session
       .request("format", { fileId: file.id })
       .then((r) => {
+        if (!r || view.current !== v) return;
         const now = v.state.doc.toString();
-        if (!r || r.text === now) return;
+        // Someone typed meanwhile: the result belongs to a text that is gone.
+        if (r.base !== now) {
+          if (tries > 1) return format(tries - 1);
+          return toast("The text kept changing while it was being formatted. Try again.", "error");
+        }
+        if (r.text === now) return;
         // Only what differs, so cursors stay where they are.
         let from = 0;
         while (from < now.length && now[from] === r.text[from]) from++;
@@ -369,7 +379,7 @@ function Editor({ session }: { session: Session }) {
             <Tool label="Insert diagram" run={() => void newDiagram("diagrams", true)}>
               <Shapes />
             </Tool>
-            <Tool label="Tidy up the source (Shift+Alt+F)" run={format}>
+            <Tool label="Tidy up the source (Shift+Alt+F)" run={() => format()}>
               <AlignLeft />
             </Tool>
           </div>
@@ -395,7 +405,7 @@ function Editor({ session }: { session: Session }) {
               setPane("preview");
               reveal();
             }}
-            onFormat={format}
+            onFormat={() => format()}
             onDefinition={definition}
             onFiles={insertFiles}
             onDiagram={openDiagram}

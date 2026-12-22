@@ -60,7 +60,7 @@ export async function startServer() {
     ready: async () => true,
   });
   const server = serve({ fetch: app.fetch, port }) as Server;
-  mountSockets(server, deps);
+  mountSockets(server, deps, 500);
 
   return {
     base,
@@ -153,6 +153,7 @@ export async function openEditor(s: TestServer, cookie: string, projectId: strin
     doc,
     ws,
     events,
+    sendFrame,
     request(method: string, params: unknown) {
       const id = ++next;
       return new Promise<{ result?: unknown; error?: string }>((resolve) => {

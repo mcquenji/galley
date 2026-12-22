@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
+import type { Role } from "../shared/protocol.js";
 import { authenticate, type Deps } from "./api.js";
 import { proxyPreview } from "./rooms/preview.js";
 
@@ -9,7 +10,7 @@ const PING_MS = 25_000;
 const RECHECK_MS = 60_000;
 
 /** The two sockets: one per open editor, one per open preview. */
-export function mountSockets(server: Server, deps: Deps) {
+export function mountSockets(server: Server, deps: Deps, recheckMs = RECHECK_MS) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
   const origin = new URL(deps.baseURL).origin;
 
@@ -25,17 +26,29 @@ export function mountSockets(server: Server, deps: Deps) {
     });
   });
 
+  /** Why an open editor has to close, if it does. */
+  async function accessEnded(headers: Headers, project: string, role: Role) {
+    const a = await authenticate(deps, headers);
+    if (!a.ok) return a.status === 401 ? "You signed out." : a.message;
+    const now = await deps.projects.roleOf(a.me.id, project);
+    if (!now) return "You no longer have access to this project.";
+    return now === role ? null : "Your access to this project changed.";
+  }
+
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
 
     const project = /^\/api\/projects\/([0-9a-f-]{36})\/socket$/.exec(pathname)?.[1];
     if (project) {
       if (req.headers.origin !== origin) return refuse(socket, "403 Forbidden");
-      const a = await authenticate(deps, new Headers({ cookie: req.headers.cookie ?? "" }));
+      const headers = new Headers({ cookie: req.headers.cookie ?? "" });
+      const a = await authenticate(deps, headers);
       if (!a.ok) return refuse(socket, `${a.status} Denied`);
       const role = await deps.projects.roleOf(a.me.id, project);
       if (!role) return refuse(socket, "404 Not Found");
       const { room, release } = await deps.rooms.hold(project);
+      // Also covers a handshake that `ws` turns down.
+      socket.once("close", release);
       if (socket.destroyed) return release();
       wss.handleUpgrade(req, socket, head, (ws) => {
         const conn = {
@@ -47,16 +60,15 @@ export function mountSockets(server: Server, deps: Deps) {
           clients: new Set<number>(),
         };
         keepAlive(ws);
-        // A role removed in Zitadel ends open editors, too.
+        // Signing out, or losing a role in Zitadel or in the project, ends open editors, too.
         const recheck = setInterval(() => {
-          void deps.access.check(a.me.id).then((d) => {
-            if (!d.ok && d.code !== "idp_unavailable") ws.close(4001, "access ended");
-          });
-        }, RECHECK_MS);
+          void accessEnded(headers, project, role)
+            .then((reason) => reason && room.disconnect((c) => c.id === conn.id, reason))
+            .catch((err) => deps.log.warn({ err }, "checking an open editor failed, trying again"));
+        }, recheckMs);
         ws.on("close", () => {
           clearInterval(recheck);
           room.leave(conn);
-          release();
         });
         ws.on("error", () => ws.close());
         room.join(conn);
@@ -69,16 +81,17 @@ export function mountSockets(server: Server, deps: Deps) {
       const t = deps.tickets.read("preview", ticket);
       if (!t?.project || !t.user || !t.connection) return refuse(socket, "403 Forbidden");
       const { room, release } = await deps.rooms.hold(t.project);
+      socket.once("close", release);
       // The preview belongs to an open editor, which has been checked and stays checked.
       const conn = room.connections.get(t.connection);
-      if (conn?.userId !== t.user || socket.destroyed) {
+      if (conn?.userId !== t.user || conn.ended || socket.destroyed) {
         release();
         return refuse(socket, "409 Conflict");
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
         keepAlive(ws);
         conn.ws.on("close", () => ws.close());
-        proxyPreview(room, ws, conn.id, deps.log, release);
+        proxyPreview(room, ws, conn.id, deps.log);
       });
       return;
     }

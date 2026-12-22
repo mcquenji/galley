@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { listFiles, type Manifest, mainFile, metaMap, setText } from "../../shared/doc.js";
+import * as Y from "yjs";
+import {
+  fileText,
+  listFiles,
+  type Manifest,
+  mainFile,
+  metaMap,
+  setText,
+} from "../../shared/doc.js";
 import type { VersionDetail, VersionInfo } from "../../shared/protocol.js";
 import type { Db } from "../db/index.js";
 import { blob, project, version } from "../db/schema/index.js";
-import { notFound } from "../errors.js";
+import { notFound, UserError } from "../errors.js";
 import type { Logger } from "../logger.js";
 import { Edit, type Room } from "../rooms/room.js";
 import type { Rooms } from "../rooms/rooms.js";
@@ -34,6 +42,7 @@ export class Versions {
   }
 
   async sweep(now = new Date()) {
+    const idleSince = new Date(now.getTime() - this.idleMs);
     const due = await this.db
       .select({ id: project.id })
       .from(project)
@@ -41,41 +50,41 @@ export class Versions {
         and(
           isNull(project.trashedAt),
           or(isNull(project.versionedAt), sql`${project.editedAt} > ${project.versionedAt}`),
-          lt(project.editedAt, new Date(now.getTime() - this.idleMs)),
+          lt(project.editedAt, idleSince),
         ),
       )
       .orderBy(asc(project.editedAt))
       .limit(50);
     for (const { id } of due)
       await this.rooms
-        .use(id, (room) => this.create(room, "auto", null))
+        .use(id, (room) => this.store(room, "auto", null, { idleSince }))
         .catch((err) => this.log.error({ err, project: id }, "saving a version failed"));
     return due.length;
   }
 
-  /** Stores the current state. An automatic version that changes nothing is skipped. */
+  /** Saves the current state as a version, unless nothing has changed since the last one. */
   async create(
     room: Room,
     kind: Kind,
     name: string | null,
     by?: string,
   ): Promise<VersionInfo | null> {
-    const files = listFiles(room.doc);
-    const manifest: Manifest = { main: mainFile(room.doc, files)?.path ?? null, files: {} };
-    const texts = new Map<string, Uint8Array>();
-    for (const f of files) {
-      if (f.kind === "text") {
-        const data = new TextEncoder().encode(room.text(f.id)?.toString() ?? "");
-        const hash = hashOf(data);
-        texts.set(hash, data);
-        manifest.files[f.path] = { kind: "text", hash, size: data.length };
-      } else if (f.kind === "blob")
-        manifest.files[f.path] = { kind: "blob", hash: f.hash ?? "", size: f.size ?? 0 };
-      else manifest.files[f.path] = { kind: "folder" };
-    }
-    const checksum = hashOf(JSON.stringify(manifest));
+    return (await this.store(room, kind, name, { by })).created;
+  }
+
+  /**
+   * The version is made from the very state in the database that is marked as
+   * versioned. Edits that arrive meanwhile are saved after it, and are left
+   * for the next one.
+   */
+  private async store(
+    room: Room,
+    kind: Kind,
+    name: string | null,
+    o: { by?: string | undefined; idleSince?: Date } = {},
+  ): Promise<{ created: VersionInfo | null; checksum: string | null }> {
     await room.save();
-    const created = await this.db.transaction(async (tx) => {
+    const { created, checksum } = await this.db.transaction(async (tx) => {
       const [p] = await tx
         .select({
           authors: project.pendingAuthors,
@@ -86,6 +95,12 @@ export class Versions {
         .where(eq(project.id, room.id))
         .for("update");
       if (!p) throw notFound();
+      // Someone went on writing after the sweep had picked this project.
+      if (o.idleSince && p.editedAt >= o.idleSince) return { created: null, checksum: null };
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, p.state);
+      const { manifest, texts, checksum } = snapshot(doc);
+      doc.destroy();
       const [last] = await tx
         .select({ checksum: version.checksum })
         .from(version)
@@ -99,23 +114,23 @@ export class Versions {
       const done = { versionedAt: now, pendingAuthors: [] };
       if (kind !== "named" && last?.checksum === checksum) {
         await tx.update(project).set(done).where(eq(project.id, room.id));
-        return null;
+        return { created: null, checksum };
       }
       for (const [hash, data] of texts)
         await tx
           .insert(blob)
           .values({ projectId: room.id, hash, size: data.length, data })
           .onConflictDoNothing();
-      const authors = [...new Set([...p.authors, ...(by && !p.authors.length ? [by] : [])])];
+      const authors = [...new Set([...p.authors, ...(o.by && !p.authors.length ? [o.by] : [])])];
       const [v] = await tx
         .insert(version)
         .values({ projectId: room.id, kind, name, manifest, checksum, authors, createdAt: now })
         .returning();
       await tx.update(project).set(done).where(eq(project.id, room.id));
-      return v ?? null;
+      return { created: v ?? null, checksum };
     });
     if (created) room.sendAll({ event: "versions" });
-    return created ? info(created) : null;
+    return { created: created ? info(created) : null, checksum };
   }
 
   async list(projectId: string): Promise<VersionInfo[]> {
@@ -164,11 +179,20 @@ export class Versions {
   /** Puts the project back to a version. The state before is kept as a version, too. */
   async restore(room: Room, id: string, by: { userId: string | null; label: string }) {
     const v = await this.get(room.id, id);
-    await this.create(room, "auto", null, by.label);
     const texts = await this.contents(
       room.id,
       Object.values(v.manifest.files).flatMap((f) => (f.kind === "text" && f.hash ? [f.hash] : [])),
     );
+    for (const f of Object.values(v.manifest.files))
+      if (f.kind === "text" && !texts.has(f.hash ?? ""))
+        throw new Error("a version is missing its text");
+    // From the check to the edit nothing else runs, so the backup has everything.
+    for (let tries = 1; ; tries++) {
+      const backup = await this.store(room, "auto", null, { by: by.label });
+      if (backup.checksum === snapshot(room.doc).checksum) break;
+      if (tries === 5)
+        throw new UserError(409, "Others are typing right now. Try again in a moment.");
+    }
     const current = new Map(listFiles(room.doc).map((f) => [f.path, f]));
     room.edit(new Edit(by), (files) => {
       for (const [path, f] of Object.entries(v.manifest.files)) {
@@ -208,6 +232,24 @@ export class Versions {
     if (Date.now() - last < this.idleMs) return;
     await this.create(room, "agent", `Before changes by ${label}`);
   }
+}
+
+/** A project as it is kept in a version. */
+function snapshot(doc: Y.Doc) {
+  const files = listFiles(doc);
+  const manifest: Manifest = { main: mainFile(doc, files)?.path ?? null, files: {} };
+  const texts = new Map<string, Uint8Array>();
+  for (const f of files) {
+    if (f.kind === "text") {
+      const data = new TextEncoder().encode(fileText(doc, f.id)?.toString() ?? "");
+      const hash = hashOf(data);
+      texts.set(hash, data);
+      manifest.files[f.path] = { kind: "text", hash, size: data.length };
+    } else if (f.kind === "blob")
+      manifest.files[f.path] = { kind: "blob", hash: f.hash ?? "", size: f.size ?? 0 };
+    else manifest.files[f.path] = { kind: "folder" };
+  }
+  return { manifest, texts, checksum: hashOf(JSON.stringify(manifest)) };
 }
 
 const info = (v: {

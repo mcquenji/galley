@@ -416,6 +416,7 @@ export function buildMcpServer(ctx: McpContext) {
         const before = t.toString();
         const old = normalizeText(old_text);
         const next = normalizeText(new_text);
+        if (!old) return fail("old_text is empty.");
         const at: number[] = [];
         for (let i = before.indexOf(old); i >= 0; i = before.indexOf(old, i + old.length))
           at.push(i);

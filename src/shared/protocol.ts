@@ -109,9 +109,12 @@ export interface Requests {
     params: { fileId: string; pos: string };
     result: { fileId: string; line: number; character: number } | null;
   };
-  format: { params: { fileId: string }; result: { text: string } | null };
+  /** `base` is the text that was formatted. It may have changed since. */
+  format: { params: { fileId: string }; result: { base: string; text: string } | null };
   /** Scrolls this user's preview to the cursor. */
   reveal: { params: { fileId: string; pos: string }; result: null };
+  /** Answered once all changes sent before it are part of the project. */
+  sync: { params: null; result: null };
 }
 export type RequestName = keyof Requests;
 

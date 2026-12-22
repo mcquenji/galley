@@ -1,26 +1,34 @@
 import { eq } from "drizzle-orm";
 import { project } from "../db/schema/index.js";
-import { notFound } from "../errors.js";
+import { notFound, UserError } from "../errors.js";
 import { Room, type RoomDeps } from "./room.js";
 
 const CLOSE_AFTER_MS = 60_000;
+const RETRY_CLOSE_MS = 10_000;
+/** How long a stopping server waits for requests that are being answered. */
+const DRAIN_MS = 3_000;
+
+interface Entry {
+  room: Promise<Room>;
+  holds: number;
+  timer?: NodeJS.Timeout | undefined;
+  closing: boolean;
+}
 
 /** Every open project. A room stays open while someone holds it, and a minute longer. */
 export class Rooms {
-  private readonly rooms = new Map<
-    string,
-    { room: Promise<Room>; holds: number; timer?: NodeJS.Timeout | undefined }
-  >();
-  private readonly closing = new Map<string, Promise<void>>();
+  private readonly rooms = new Map<string, Entry>();
+  private readonly working = new Set<Promise<unknown>>();
+  private stopping = false;
 
   constructor(private readonly deps: RoomDeps) {}
 
   /** Opens the project and keeps it open until `release` is called. */
   async hold(id: string): Promise<{ room: Room; release: () => void }> {
-    await this.closing.get(id);
+    if (this.stopping) throw new UserError(503, "Galley is restarting. Try again in a moment.");
     let entry = this.rooms.get(id);
     if (!entry) {
-      entry = { room: this.open(id), holds: 0 };
+      entry = { room: this.open(id), holds: 0, closing: false };
       this.rooms.set(id, entry);
       const opened = entry;
       entry.room.catch(() => {
@@ -34,8 +42,7 @@ export class Rooms {
     const release = () => {
       if (released) return;
       released = true;
-      if (--held.holds === 0)
-        held.timer = setTimeout(() => void this.close(id), CLOSE_AFTER_MS).unref();
+      if (--held.holds === 0) this.closeLater(id, held, CLOSE_AFTER_MS);
     };
     try {
       return { room: await held.room, release };
@@ -45,13 +52,18 @@ export class Rooms {
     }
   }
 
-  async use<T>(id: string, fn: (room: Room) => Promise<T> | T): Promise<T> {
-    const { room, release } = await this.hold(id);
-    try {
-      return await fn(room);
-    } finally {
-      release();
-    }
+  use<T>(id: string, fn: (room: Room) => Promise<T> | T): Promise<T> {
+    const run = this.hold(id).then(async ({ room, release }) => {
+      try {
+        return await fn(room);
+      } finally {
+        release();
+      }
+    });
+    this.working.add(run);
+    const done = () => this.working.delete(run);
+    run.then(done, done);
+    return run;
   }
 
   /** The room if it is open right now. */
@@ -76,28 +88,53 @@ export class Rooms {
     return room;
   }
 
-  private async close(id: string) {
-    const entry = this.rooms.get(id);
-    if (!entry || entry.holds > 0) return;
-    this.rooms.delete(id);
-    const done = entry.room
-      .then((r) => r.close())
-      .catch((err) => this.deps.log.error({ err, project: id }, "closing a project failed"))
-      .finally(() => this.closing.delete(id));
-    this.closing.set(id, done);
-    await done;
+  private closeLater(id: string, entry: Entry, ms: number) {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => void this.close(id, entry), ms).unref();
   }
 
-  /** Saves everything and stops all language servers. */
+  /**
+   * The room stays the one everybody gets until all of it is stored. If that
+   * fails, or someone comes back meanwhile, it goes on living.
+   */
+  private async close(id: string, entry: Entry) {
+    if (this.stopping || entry.closing || entry.holds > 0 || this.rooms.get(id) !== entry) return;
+    entry.closing = true;
+    try {
+      const room = await entry.room;
+      await room.settle();
+      if (this.stopping || entry.holds > 0 || room.unsaved) return;
+      this.rooms.delete(id);
+      await room
+        .dispose()
+        .catch((err) => this.deps.log.warn({ err, project: id }, "cleaning up a project failed"));
+    } catch (err) {
+      this.deps.log.error({ err, project: id }, "closing a project failed, trying again");
+    } finally {
+      entry.closing = false;
+      if (!entry.holds && this.rooms.get(id) === entry) this.closeLater(id, entry, RETRY_CLOSE_MS);
+    }
+  }
+
+  /** Lets running requests finish, then saves everything and stops all language servers. */
   async shutdown() {
+    this.stopping = true;
     const rooms = await this.all();
-    await Promise.all(
+    for (const r of rooms) for (const c of r.connections.values()) c.ws.close(1012, "restarting");
+    await Promise.race([
+      Promise.allSettled([...this.working]),
+      new Promise((r) => setTimeout(r, DRAIN_MS)),
+    ]);
+    const results = await Promise.allSettled(
       rooms.map(async (r) => {
-        for (const c of r.connections.values()) c.ws.close(1012, "restarting");
-        r.stopLanguageServer();
-        await r.save();
-        await r.workdir.remove();
+        r.freeze();
+        // Twice: a save that was under way may not have had the last changes.
+        await r.save().catch(() => r.save());
+        await r.dispose();
       }),
     );
+    for (const [i, r] of results.entries())
+      if (r.status === "rejected")
+        this.deps.log.error({ err: r.reason, project: rooms[i]?.id }, "the last save failed");
   }
 }

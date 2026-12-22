@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { UserError } from "../errors.js";
 
 export interface TypstPaths {
   toolsDir: string;
@@ -17,6 +18,16 @@ export function toolEnv(paths: TypstPaths): NodeJS.ProcessEnv {
     XDG_DATA_HOME: path.join(paths.dataDir, "home"),
     XDG_CONFIG_HOME: path.join(paths.dataDir, "home"),
   };
+}
+
+/**
+ * Starts a tool with hard limits from the kernel, so one document cannot take
+ * the server's memory or disk. If memory gets tight anyway, the kernel ends
+ * these processes before the server.
+ */
+export function limited(tool: string, args: string[], maxMb: number): [string, string[]] {
+  const limits = [`--data=${maxMb * 1024 * 1024}`, `--fsize=${MAX_OUTPUT}`, "--core=0"];
+  return ["choom", ["-n", "800", "--", "prlimit", ...limits, tool, ...args]];
 }
 
 export type ExportFormat = "pdf" | "png" | "svg";
@@ -37,6 +48,9 @@ export interface CompileOptions {
 
 const TIMEOUT_MS = 60_000;
 const MAX_PARALLEL = 3;
+const MAX_WAITING = 30;
+const MAX_COMPILE_MB = 4096;
+const MAX_OUTPUT = 512 * 1024 * 1024;
 
 /** Runs the Typst command line tool, a few compilations at a time. */
 export class TypstCli {
@@ -55,6 +69,8 @@ export class TypstCli {
   }
 
   private async slot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.waiting.length >= MAX_WAITING)
+      throw new UserError(503, "Many documents are being compiled right now. Try again shortly.");
     if (this.running >= MAX_PARALLEL) await new Promise<void>((r) => this.waiting.push(r));
     this.running++;
     try {
@@ -68,7 +84,8 @@ export class TypstCli {
   private exec(args: string[], cwd: string) {
     return new Promise<{ code: number | null; stderr: string; timedOut: boolean }>(
       (resolve, reject) => {
-        const child = spawn(path.join(this.paths.toolsDir, "typst"), args, {
+        const typst = path.resolve(this.paths.toolsDir, "typst");
+        const child = spawn(...limited(typst, args, MAX_COMPILE_MB), {
           cwd,
           env: toolEnv(this.paths),
           stdio: ["ignore", "ignore", "pipe"],
@@ -119,8 +136,17 @@ export class TypstCli {
         if (timedOut)
           throw new CompileError("Compiling took longer than a minute and was stopped.");
         if (code !== 0)
-          throw new CompileError(messages || "Typst could not compile this document.");
+          throw new CompileError(
+            /memory allocation of \d+ bytes failed/.test(messages)
+              ? "This document needs too much memory to compile."
+              : messages || "Typst could not compile this document.",
+          );
         const names = (await readdir(out)).sort();
+        const sizes = await Promise.all(
+          names.map(async (n) => (await stat(path.join(out, n))).size),
+        );
+        if (sizes.reduce((a, b) => a + b, 0) > MAX_OUTPUT)
+          throw new CompileError("The result is larger than 512 MB. Export fewer pages at a time.");
         const files = await Promise.all(names.map((n) => readFile(path.join(out, n))));
         return { files, warnings: messages };
       } finally {

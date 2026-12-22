@@ -44,6 +44,9 @@ const cleanup = setInterval(
   6 * 60 * 60_000,
 );
 
+// One forgotten promise must not take everybody's open documents down.
+process.on("unhandledRejection", (err) => log.error({ err }, "unhandled rejection"));
+
 // Containers are stopped with SIGTERM: save every open document first.
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {

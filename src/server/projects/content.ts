@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { unzip, zipSync } from "fflate";
+import { zipSync } from "fflate";
 import * as Y from "yjs";
 import {
   baseName,
@@ -11,6 +11,7 @@ import {
   metaMap,
 } from "../../shared/doc.js";
 import { UserError } from "../errors.js";
+import { unzipLimited, ZipTooLarge } from "./unzip.js";
 
 export const MAX_TEXT = 2 * 1024 * 1024;
 export const MAX_FILE = 25 * 1024 * 1024;
@@ -96,27 +97,19 @@ export function checkFiles(files: Iterable<[string, Uint8Array]>): Map<string, C
 
 /** Unpacks an archive. A single folder around everything is removed. */
 export async function readZip(data: Uint8Array): Promise<Map<string, Content>> {
-  let total = 0;
-  let count = 0;
-  const entries = await new Promise<Record<string, Uint8Array>>((resolve, reject) =>
-    unzip(
-      data,
-      {
-        filter: (f) => {
-          total += f.originalSize;
-          if (++count > MAX_FILES * 2 || total > MAX_PROJECT)
-            throw new UserError(413, "This archive is too large: up to 200 MB and 1000 files.");
-          return true;
-        },
-      },
-      (err, files) => (err ? reject(err) : resolve(files)),
-    ),
-  ).catch((e) => {
-    throw e instanceof UserError
-      ? e
+  const entries = await unzipLimited(data, {
+    entries: MAX_FILES * 2,
+    file: MAX_FILE,
+    total: MAX_PROJECT,
+  }).catch((e) => {
+    throw e instanceof ZipTooLarge
+      ? new UserError(
+          413,
+          "This archive is too large: up to 200 MB, 1000 files, and 25 MB for a single file.",
+        )
       : new UserError(422, "This file is not a readable ZIP archive.");
   });
-  let list = Object.entries(entries).filter(([p]) => !p.startsWith("__MACOSX/"));
+  let list = entries.filter(([p]) => !p.startsWith("__MACOSX/"));
   const first = list[0]?.[0].split("/")[0];
   if (first && list.every(([p]) => p.startsWith(`${first}/`)))
     list = list

@@ -566,12 +566,20 @@ export class Projects {
   /** Adds a file, or replaces the content of the one with the same path. */
   async upload(room: Room, by: Actor, rawPath: string, data: Uint8Array) {
     if (data.length > MAX_FILE) throw new UserError(413, "Files can be up to 25 MB.");
-    const clean = cleanPath(rawPath);
-    const existing = listFiles(room.doc).find((f) => f.path === clean);
-    const path = existing ? existing.path : this.freePath(room, rawPath);
-    if (existing?.kind === "folder") throw new UserError(409, `"${path}" is a folder.`);
-    const total = listFiles(room.doc).reduce((n, f) => n + (f.size ?? 0), data.length);
-    if (total > MAX_PROJECT) throw new UserError(413, "A project can hold up to 200 MB of files.");
+    const target = () => {
+      const clean = cleanPath(rawPath);
+      const existing = listFiles(room.doc).find((f) => f.path === clean);
+      const path = existing ? existing.path : this.freePath(room, rawPath);
+      if (existing?.kind === "folder") throw new UserError(409, `"${path}" is a folder.`);
+      const total = listFiles(room.doc).reduce(
+        (n, f) => (f.id === existing?.id ? n : n + (f.size ?? 0)),
+        data.length,
+      );
+      if (total > MAX_PROJECT)
+        throw new UserError(413, "A project can hold up to 200 MB of files.");
+      return { existing, path };
+    };
+    const { existing, path } = target();
     const content = contentOf(path, data);
     if (content.kind === "blob") {
       const hash = hashOf(data);
@@ -579,6 +587,9 @@ export class Projects {
         .insert(blob)
         .values({ projectId: room.id, hash, size: data.length, data })
         .onConflictDoNothing();
+      // Others may have changed the files while this one was being stored.
+      if (target().existing?.id !== existing?.id)
+        throw new UserError(409, `"${path}" was changed by someone else. Upload it again.`);
     }
     let id = existing?.id ?? randomUUID();
     room.edit(new Edit(by), (files) => {

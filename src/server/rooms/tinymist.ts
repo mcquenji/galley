@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { singleDiff } from "../../shared/doc.js";
 import type { Logger } from "../logger.js";
-import { type TypstPaths, toolEnv } from "../typst/cli.js";
+import { limited, type TypstPaths, toolEnv } from "../typst/cli.js";
 
 export interface Position {
   line: number;
@@ -41,6 +41,7 @@ export interface TinymistOptions {
 }
 
 const REQUEST_TIMEOUT_MS = 8_000;
+const MAX_MESSAGE = 64 * 1024 * 1024;
 
 export const offsetToPosition = (text: string, offset: number): Position => {
   const before = text.lastIndexOf("\n", offset - 1);
@@ -75,11 +76,21 @@ export class Tinymist {
   readonly ready: Promise<void>;
 
   constructor(private readonly o: TinymistOptions) {
-    this.child = spawn(path.join(o.paths.toolsDir, "tinymist"), ["lsp"], {
+    const tinymist = path.resolve(o.paths.toolsDir, "tinymist");
+    // The hard limit is a net for sudden growth. The watchdog below stops slow growth earlier.
+    this.child = spawn(...limited(tinymist, ["lsp"], o.maxMb * 1.5), {
       cwd: o.root,
       env: toolEnv(o.paths),
     });
-    this.child.stdout.on("data", (d: Buffer) => this.read(d));
+    this.child.stdout.on("data", (d: Buffer) => {
+      if (this.stopped) return;
+      try {
+        this.read(d);
+      } catch (err) {
+        o.log.error({ err }, "unreadable answer from tinymist, stopping it");
+        this.child.kill("SIGKILL");
+      }
+    });
     // Tinymist logs every request here; keep the pipe empty.
     this.child.stderr.resume();
     this.child.stdin.on("error", () => {});
@@ -157,6 +168,7 @@ export class Tinymist {
       const length = Number(
         /content-length: (\d+)/i.exec(this.buffer.toString("latin1", 0, head))?.[1],
       );
+      if (!(length <= MAX_MESSAGE)) throw new Error(`message of ${length} bytes`);
       const end = head + 4 + length;
       if (this.buffer.length < end) return;
       const message = JSON.parse(this.buffer.toString("utf8", head + 4, end)) as Message;

@@ -28,9 +28,11 @@ import {
 } from "../../shared/protocol.js";
 import type { Db } from "../db/index.js";
 import { blob, project } from "../db/schema/index.js";
+import { UserError } from "../errors.js";
 import type { Logger } from "../logger.js";
 import type { TypstCli } from "../typst/cli.js";
 import { toCompletions } from "./completions.js";
+import { Guard } from "./guard.js";
 import {
   type LspDiagnostic,
   type LspRange,
@@ -55,6 +57,8 @@ export interface Connection {
   role: Role;
   /** Awareness ids this connection speaks for. */
   clients: Set<number>;
+  /** Being closed: nothing more from it counts. */
+  ended?: boolean;
 }
 
 /** Marks changes made by the server on someone's behalf. */
@@ -69,6 +73,8 @@ const LSP_AFTER_MS = 25;
 const DISK_AFTER_MS = 150;
 const THUMBNAIL_AFTER_MS = 8_000;
 const MAX_LSP_RESTARTS = 4;
+/** A cursor and a name need far less. */
+const MAX_AWARENESS = 8 * 1024;
 
 /** One open project: the live document, everyone in it, and its language server. */
 export class Room {
@@ -77,9 +83,11 @@ export class Room {
   readonly connections = new Map<string, Connection>();
   readonly workdir: Workdir;
   private readonly log: Logger;
+  private readonly guard = new Guard(this.doc);
 
   private savedHash = "";
   private dirty = false;
+  private storing = false;
   private dirtySince = 0;
   private editedBy: string | null = null;
   private authors = new Set<string>();
@@ -107,6 +115,8 @@ export class Room {
 
   private thumbnailTimer: NodeJS.Timeout | undefined;
   private closed = false;
+  /** The server is stopping, so nothing may change any more. */
+  private frozen = false;
 
   constructor(
     readonly id: string,
@@ -157,13 +167,15 @@ export class Room {
   }
 
   private onUpdate(update: Uint8Array, origin: unknown) {
+    const fromBrowser = !!origin && typeof origin === "object" && "ws" in origin;
+    this.guard.follow(update, fromBrowser);
     this.broadcast(frame(SYNC, (e) => syncProtocol.writeUpdate(e, update)));
     this.scheduleTools();
     if (origin === FROM_DB) return;
     if (origin instanceof Edit) {
       this.editedBy = origin.author.userId ?? this.editedBy;
       this.authors.add(origin.author.label);
-    } else if (origin && typeof origin === "object" && "userId" in origin) {
+    } else if (fromBrowser) {
       const conn = origin as Connection;
       this.editedBy = conn.userId;
       this.authors.add(conn.name);
@@ -172,7 +184,11 @@ export class Room {
     if (!this.dirty) this.dirtySince = now;
     this.dirty = true;
     clearTimeout(this.saveTimer);
-    const wait = Math.min(SAVE_AFTER_MS, Math.max(0, this.dirtySince + SAVE_AT_LATEST_MS - now));
+    // Browsers can send their text again after a crash, but not a new or moved file.
+    const wait =
+      origin instanceof Edit
+        ? 0
+        : Math.min(SAVE_AFTER_MS, Math.max(0, this.dirtySince + SAVE_AT_LATEST_MS - now));
     this.saveTimer = setTimeout(() => void this.save().catch((err) => this.saveFailed(err)), wait);
     clearTimeout(this.thumbnailTimer);
     this.thumbnailTimer = setTimeout(() => void this.updateThumbnail(), THUMBNAIL_AFTER_MS);
@@ -196,7 +212,9 @@ export class Room {
         if (!this.dirty) return;
         clearTimeout(this.saveTimer);
         this.dirty = false;
-        const authors = [...this.authors];
+        this.storing = true;
+        const authors = this.authors;
+        this.authors = new Set();
         try {
           await this.deps.db.transaction(async (tx) => {
             const [row] = await tx
@@ -218,10 +236,12 @@ export class Room {
               .where(eq(project.id, this.id));
             this.savedHash = sha256(state);
           });
-          for (const a of authors) this.authors.delete(a);
         } catch (e) {
           this.dirty = true;
+          for (const a of authors) this.authors.add(a);
           throw e;
+        } finally {
+          this.storing = false;
         }
       });
     this.saving = run;
@@ -291,11 +311,11 @@ export class Room {
   // ── Language server and preview ────────────────────────────────────────
 
   startLanguageServer() {
-    if (this.lsp || this.closed) return;
+    if (this.lsp || this.closed || this.frozen) return;
+    let lsp: Tinymist | null = null;
     this.starting = this.starting
-      .catch(() => {})
       .then(async () => {
-        if (this.lsp || this.closed) return;
+        if (this.lsp || this.closed || this.frozen) return;
         const files = listFiles(this.doc);
         await this.workdir.sync(this.diskFiles(files));
         this.lspFonts = files
@@ -303,7 +323,7 @@ export class Room {
           .map((f) => `${f.path}:${f.hash}`)
           .join("\n");
         this.diagnostics.clear();
-        const lsp = new Tinymist({
+        lsp = new Tinymist({
           root: this.workdir.root,
           hasFonts: this.lspFonts !== "",
           paths: this.deps.typst.paths,
@@ -311,20 +331,31 @@ export class Room {
           log: this.log,
           onDiagnostics: (rel, items) => this.setDiagnostics(rel, items),
           onShow: (rel, range) => this.showSource(rel, range),
-          onExit: () => this.onLanguageServerExit(lsp),
+          onExit: () => {
+            if (this.lsp !== lsp) return;
+            this.lsp = null;
+            this.retryLanguageServer();
+          },
         });
         this.lsp = lsp;
         this.previewMain = "";
         await lsp.ready;
+        if (this.lsp !== lsp) return;
         this.flushLsp();
         this.startPreview();
+      })
+      .catch((err) => {
+        // It has exited, or was replaced, which has been taken care of.
+        if (this.lsp !== lsp) return;
+        this.log.error({ err }, "language server did not start");
+        lsp?.stop();
+        this.lsp = null;
+        this.retryLanguageServer();
       });
-    this.starting.catch((err) => this.log.error({ err }, "language server did not start"));
   }
 
-  private onLanguageServerExit(lsp: Tinymist) {
-    if (this.lsp !== lsp) return;
-    this.lsp = null;
+  /** Starts it again after a failure, a few times and with growing pauses. */
+  private retryLanguageServer() {
     this.preview = null;
     if (this.closed || !this.connections.size) return;
     const now = Date.now();
@@ -434,6 +465,7 @@ export class Room {
     name: N,
     params: Requests[N]["params"],
   ): Promise<unknown> {
+    if (name === "sync") return null;
     const lsp = this.lsp;
     if (!lsp) return null;
     await lsp.ready;
@@ -448,7 +480,7 @@ export class Room {
         { textDocument: { uri: lsp.uri(file.path) }, options: { tabSize: 2, insertSpaces: true } },
       );
       if (!edits?.length) return null;
-      return { text: applyEdits(text, edits) };
+      return { base: text, text: applyEdits(text, edits) };
     }
     const c = this.cursor(params as { fileId: string; pos: string });
     const at = { textDocument: { uri: lsp.uri(c.file.path) }, position: c.position };
@@ -515,12 +547,16 @@ export class Room {
   join(conn: Connection) {
     this.connections.set(conn.id, conn);
     conn.ws.on("message", (data: Buffer, isBinary: boolean) => {
-      try {
-        if (isBinary) this.onFrame(conn, data);
-        else void this.onRequest(conn, JSON.parse(data.toString()));
-      } catch (err) {
+      if (conn.ended || this.frozen) return;
+      const bad = (err: unknown) => {
         this.log.warn({ err }, "bad message");
         conn.ws.close(1003, "bad message");
+      };
+      try {
+        if (isBinary) this.onFrame(conn, data);
+        else this.onRequest(conn, JSON.parse(data.toString())).catch(bad);
+      } catch (err) {
+        bad(err);
       }
     });
     send(conn, { event: "hello", role: conn.role, connection: conn.id, name: this.name });
@@ -553,21 +589,27 @@ export class Room {
       if (type === syncProtocol.messageYjsSyncStep1) {
         conn.ws.send(frame(SYNC, (e) => syncProtocol.readSyncStep1(decoder, e, this.doc)));
       } else if (conn.role !== "viewer") {
-        Y.applyUpdate(this.doc, decoding.readVarUint8Array(decoder), conn);
+        const update = decoding.readVarUint8Array(decoder);
+        const problem = this.guard.refuse(update);
+        if (problem) {
+          this.log.warn({ problem, user: conn.userId }, "refused a change");
+          this.end(
+            conn,
+            `The last change could not be accepted: ${problem}. Open the project again to continue.`,
+          );
+        } else Y.applyUpdate(this.doc, update, conn);
       }
     } else if (kind === AWARENESS) {
-      awarenessProtocol.applyAwarenessUpdate(
-        this.awareness,
-        decoding.readVarUint8Array(decoder),
-        conn,
-      );
+      const update = decoding.readVarUint8Array(decoder);
+      if (update.length > MAX_AWARENESS) throw new Error("awareness update too large");
+      awarenessProtocol.applyAwarenessUpdate(this.awareness, update, conn);
     }
   }
 
-  private async onRequest(
-    conn: Connection,
-    m: { id: number; method: RequestName; params: Requests[RequestName]["params"] },
-  ) {
+  private async onRequest(conn: Connection, raw: unknown) {
+    const m = raw as { id: number; method: RequestName; params: Requests[RequestName]["params"] };
+    if (typeof m !== "object" || m === null || typeof m.id !== "number" || !Number.isFinite(m.id))
+      throw new Error("not a request");
     try {
       const result = await this.request(conn, m.method, m.params);
       conn.ws.send(JSON.stringify({ id: m.id, result }));
@@ -586,11 +628,12 @@ export class Room {
 
   /** Closes the connections of people who lost access or whose role changed. */
   disconnect(match: (c: Connection) => boolean, reason: string) {
-    for (const c of [...this.connections.values()])
-      if (match(c)) {
-        send(c, { event: "closed", reason });
-        c.ws.close(4001, "access changed");
-      }
+    for (const c of [...this.connections.values()]) if (match(c)) this.end(c, reason);
+  }
+  private end(c: Connection, reason: string) {
+    send(c, { event: "closed", reason });
+    c.ended = true;
+    c.ws.close(4001, "ended");
   }
 
   // ── Thumbnail and title ────────────────────────────────────────────────
@@ -628,17 +671,34 @@ export class Room {
     this.lspTimer = undefined;
   }
 
-  async close() {
-    const wantsThumbnail = this.thumbnailTimer !== undefined;
+  /** The database does not have everything yet. */
+  get unsaved() {
+    return this.dirty || this.storing;
+  }
+
+  /** Everything that must be stored before the room may be given up. */
+  async settle() {
+    await this.save();
+    if (this.thumbnailTimer) await this.updateThumbnail();
+  }
+
+  /** The server is stopping. Browsers keep what they send from here on, and send it again. */
+  freeze() {
+    this.frozen = true;
+    this.stopLanguageServer();
+    for (const c of this.connections.values()) c.ws.close(1012, "restarting");
+  }
+
+  /** Only after `settle`: what is not stored by now is lost. */
+  async dispose() {
+    this.closed = true;
     this.stopLanguageServer();
     clearTimeout(this.thumbnailTimer);
-    await this.save();
-    if (wantsThumbnail && !this.closed) await this.updateThumbnail();
-    this.closed = true;
     clearTimeout(this.saveTimer);
     clearTimeout(this.diskTimer);
     clearTimeout(this.diagnosticsTimer);
     this.awareness.destroy();
+    this.guard.destroy();
     this.doc.destroy();
     await this.workdir.remove();
   }
@@ -651,6 +711,9 @@ export class Room {
     return fileText(this.doc, id);
   }
   edit(author: Edit, fn: (files: Y.Map<Y.Map<unknown>>) => void) {
+    if (this.frozen) throw new UserError(503, "Galley is restarting. Try again in a moment.");
+    if (!this.guard.hasRoom())
+      throw new UserError(413, "This project has reached the limit of 64 MB of text.");
     this.doc.transact(() => fn(filesMap(this.doc)), author);
   }
 }

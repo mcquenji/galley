@@ -67,7 +67,7 @@ export class Workdir {
   }
 
   private async pruneEmpty(dir: string, files: Map<string, DiskFile>) {
-    for (let d = dir; d && !files.has(d); d = dirName(d)) {
+    for (let d = dir; d && files.get(d)?.kind !== "folder"; d = dirName(d)) {
       const full = path.join(this.root, d);
       const left = await readdir(full).catch(() => null);
       if (!left || left.length) return;

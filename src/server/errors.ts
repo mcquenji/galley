@@ -2,7 +2,7 @@
 export class UserError extends Error {
   override name = "UserError";
   constructor(
-    readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 502,
+    readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 502 | 503,
     message: string,
   ) {
     super(message);
