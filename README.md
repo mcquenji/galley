@@ -41,7 +41,7 @@ The `Dockerfile` builds one image that serves everything on port 3000. It needs 
 | `BETTER_AUTH_URL` | The public address, e.g. `https://galley.example.com` |
 | `BETTER_AUTH_SECRET` | 32 or more random characters |
 | `ZITADEL_ISSUER` | Address of Zitadel |
-| `ZITADEL_CLIENT_ID` | An OIDC app of type user agent with PKCE, no secret. Redirect address: `<BETTER_AUTH_URL>/api/auth/callback/zitadel` |
+| `ZITADEL_CLIENT_ID` | An OIDC web app with PKCE and no secret, with refresh tokens and roles in the ID token. Redirect address: `<BETTER_AUTH_URL>/api/auth/callback/zitadel` |
 | `ZITADEL_PROJECT_ID` | The project with the roles below. It has to assert roles on authentication. |
 | `ACCESS_ROLES` | Who may sign in. Default `student,admin` |
 | `VERSION_IDLE_MINUTES` | Minutes without edits until a version is kept. Default `5` |
