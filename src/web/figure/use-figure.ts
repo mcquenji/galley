@@ -4,7 +4,8 @@ import type { Session, SessionState } from "../lib/session";
 import type { Edit } from "./code";
 import { type Figure, figuresIn, type PackageImport, readFigure } from "./figure";
 import type { CanvasKind } from "./kind";
-import { type Drawing, drawingSource, readDrawing } from "./probe";
+import { drawingSource } from "./probe";
+import { type Rendered, useRendering } from "./use-rendering";
 
 export interface Open {
   /** The file's text up to the figure. */
@@ -115,14 +116,7 @@ export function useFigure(session: Session, fileId: string, at: number) {
   };
 }
 
-export interface Drawn {
-  drawing: Drawing | null;
-  /** The figure this is a drawing of. */
-  figure: Figure | null;
-  /** Why the current code could not be drawn. */
-  error: string | null;
-  busy: boolean;
-}
+export type Drawn = Rendered<Figure>;
 
 /** Has the server draw the figure again whenever its code changes. */
 export function useDrawing(
@@ -131,87 +125,27 @@ export function useDrawing(
   folder: string,
   open: Open | null,
   kind: CanvasKind | null,
-) {
-  const [state, setState] = useState<Drawn>({
-    drawing: null,
-    figure: null,
-    error: null,
-    busy: true,
-  });
-  const live = useRef({ open, kind, folder, running: false, gone: false });
-  live.current.open = open;
-  live.current.kind = kind;
-  const code = open?.figure ? `${open.before}\u0000${open.code}` : null;
-
-  const run = useCallback(async () => {
-    const l = live.current;
-    if (l.running) return;
-    l.running = true;
-    try {
-      for (let done: Open | null = null; !l.gone; ) {
-        const now = l.open;
-        const { figure } = now ?? {};
-        if (!now || !figure || (done && done.code === now.code && done.before === now.before))
-          break;
-        done = now;
-        setState((s) => ({ ...s, busy: true }));
-        const ask = (probe: boolean) =>
-          session.request("draw", {
-            folder: l.folder,
-            source: drawingSource({
-              figure,
-              before: now.before,
-              coords: (i) => l.kind?.coords(figure, i) ?? [],
-              terminals: l.kind?.terminals(figure) ?? {},
-              probe,
-            }),
-          });
-        let r = await ask(l.kind !== null);
-        // Perhaps it is only the notes that this figure does not get along with.
-        const plain = "error" in r && l.kind ? await ask(false) : null;
-        if (plain && "svg" in plain) r = plain;
-        if (l.gone) break;
-        if ("error" in r) {
-          const error = r.error;
-          setState((s) => ({ ...s, busy: false, error: reason(error) }));
-          continue;
-        }
-        const { svg, ...rest } = readDrawing(r.svg);
-        const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        // Ready to be shown at once, so the canvas does not flash.
-        const image = new Image();
-        image.src = url;
-        await image.decode().catch(() => {});
-        setState((s) => {
-          const old = s.drawing?.url;
-          if (old) window.setTimeout(() => URL.revokeObjectURL(old), 1_000);
-          return { drawing: { ...rest, url }, figure, error: null, busy: false };
-        });
-      }
-    } catch {
-      // Offline. Drawn as soon as the connection is back.
-      setState((s) => ({ ...s, busy: false }));
-    } finally {
-      l.running = false;
-    }
-  }, [session]);
-
-  useEffect(() => {
-    live.current.gone = false;
-    return () => {
-      live.current.gone = true;
+): Drawn {
+  const { figure, before = "", code } = open ?? {};
+  const job = useMemo(() => {
+    if (!figure) return null;
+    const source = (probe: boolean) => () =>
+      drawingSource({
+        figure,
+        before,
+        coords: (i) => kind?.coords(figure, i) ?? [],
+        terminals: kind?.terminals(figure) ?? {},
+        probe,
+      });
+    return {
+      key: `${before}\u0000${code}`,
+      of: figure,
+      folder,
+      // Perhaps it is only the notes that a figure does not get along with.
+      sources: kind ? [source(true), source(false)] : [source(false)],
     };
-  }, []);
-  useEffect(() => {
-    if (code !== null && status === "online") void run();
-  }, [code, status, run]);
-  return state;
-}
-
-/** Typst's message without the place, which is in code nobody has seen. */
-function reason(message: string) {
-  const first = message.split("\n").find((l) => l.includes("error:")) ?? message;
-  return first.replace(/^.*?error:\s*/, "").slice(0, 300);
+  }, [figure, before, code, folder, kind]);
+  return useRendering(session, status, job);
 }
 
 /** A canvas for the current code. It can be used while the picture still lags behind a little. */
@@ -219,11 +153,11 @@ export function useCanvas(kind: CanvasKind | null, open: Open | null, drawn: Dra
   const { figure } = open ?? {};
   const { geometry } = drawn.drawing ?? {};
   return useMemo(() => {
-    if (!kind || !figure || !geometry || !drawn.figure) return null;
-    const old = drawn.figure.items;
+    if (!kind || !figure || !geometry || !drawn.of) return null;
+    const old = drawn.of.items;
     // Items are known by their number, so none may have gone or changed places.
     const fits =
       figure.items.length >= old.length && old.every((o, i) => figure.items[i]?.fn === o.fn);
     return fits ? kind.canvas(figure, geometry) : null;
-  }, [kind, figure, geometry, drawn.figure]);
+  }, [kind, figure, geometry, drawn.of]);
 }

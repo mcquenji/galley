@@ -1,5 +1,11 @@
 import type { EditorView } from "@codemirror/view";
-import { DIAGRAM_SOURCES, type DiagramSource, importOf, importPlace } from "../../shared/diagrams";
+import {
+  callOf,
+  DIAGRAM_SOURCES,
+  type DiagramSource,
+  importOf,
+  importPlace,
+} from "../../shared/diagrams";
 import { NEW_FIGURES, type NewFigure } from "../figure/new";
 import { Sheet } from "../ui/controls";
 
@@ -56,7 +62,7 @@ export function insertDiagram(view: EditorView, picked: NewKind, path: string) {
   const add = kind && top !== null ? `${importOf(kind)}\n` : "";
   const before = state.sliceDoc(state.doc.lineAt(from).from, from).trim() ? "\n" : "";
   const after = state.sliceDoc(to, state.doc.lineAt(to).to).trim() ? "\n" : "";
-  const code = `${before}#${kind ? kind.call(path) : `${figure ? `include "${path}"` : `image("${path}")`}`}`;
+  const code = `${before}#${kind ? callOf(kind, path) : `${figure ? `include "${path}"` : `image("${path}")`}`}`;
   view.dispatch({
     changes: [
       { from: top ?? 0, insert: add },

@@ -38,9 +38,16 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button as AriaButton, MenuSection, MenuTrigger, Separator } from "react-aria-components";
+import {
+  Button as AriaButton,
+  MenuSection,
+  MenuTrigger,
+  Separator,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "react-aria-components";
 import type { UndoManager } from "yjs";
-import { diagramSource, importOf } from "../../shared/diagrams";
+import { callOf, type DiagramSource, diagramSource, importOf } from "../../shared/diagrams";
 import {
   baseName,
   cleanPath,
@@ -52,6 +59,7 @@ import {
   isImagePath,
 } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
+import { DiagramPreview } from "../diagram/DiagramPreview";
 import { CodeEditor, insertText, offsetAt, prefixLines, wrap } from "../editor/CodeEditor";
 import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
 import { type FileActions, FileTree, join } from "../editor/FileTree";
@@ -114,6 +122,9 @@ function Editor({ session }: { session: Session }) {
   const [picking, setPicking] = useState<{ folder: string; insert: boolean } | null>(null);
   /** The figure on the canvas: its file, and where its code begins. */
   const [figure, setFigure] = useState<{ file: string; at: number } | null>(null);
+  /** What stands beside the source of a diagram. */
+  const [beside, setBeside] = useState<"diagram" | "document">("diagram");
+  const [broken, setBroken] = useState<Diagnostic | null>(null);
   /** The file from which the user went to edit a diagram. */
   const [back, setBack] = useState<string | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -380,10 +391,18 @@ function Editor({ session }: { session: Session }) {
   };
 
   const written = file && diagramSource(file.path);
+  const drawing = written && !readOnly && state.loaded ? written : null;
+  const marks = useMemo(
+    () =>
+      diagnostics
+        .concat(broken && broken.fileId === file?.id ? broken : [])
+        .filter((d) => d.fileId === file?.id),
+    [diagnostics, broken, file?.id],
+  );
   const copyCode = () => {
     if (!file || !written) return;
     navigator.clipboard
-      .writeText(`${importOf(written)}\n#${written.call(`/${file.path}`)}\n`)
+      .writeText(`${importOf(written)}\n#${callOf(written, `/${file.path}`)}\n`)
       .then(() => toast("Copied. Paste it where the diagram belongs."))
       .catch(() => toast("The browser did not allow copying.", "error"));
   };
@@ -422,6 +441,17 @@ function Editor({ session }: { session: Session }) {
     </div>
   );
   const isTyp = file?.kind === "text" && extension(file.path) === "typ";
+  const diagramOf = (f: FileEntry, kind: DiagramSource, header?: ReactNode) => (
+    <DiagramPreview
+      key={f.id}
+      session={session}
+      status={state.status}
+      file={f}
+      kind={kind}
+      header={header}
+      onProblem={setBroken}
+    />
+  );
   const code = (
     <section aria-label="Source" className="flex h-full min-w-0 flex-col bg-surface">
       <div className="flex h-11 shrink-0 items-center border-b border-line pr-1.5 pl-1.5 pointer-coarse:h-12">
@@ -484,6 +514,9 @@ function Editor({ session }: { session: Session }) {
           </div>
         )}
       </div>
+      {!wide && drawing && file && (
+        <div className="h-[34%] shrink-0 border-b border-line">{diagramOf(file, drawing)}</div>
+      )}
       <div className="min-h-0 flex-1">
         {!state.loaded ? (
           <div className="grid h-full place-items-center">
@@ -497,11 +530,12 @@ function Editor({ session }: { session: Session }) {
             session={session}
             file={file}
             readOnly={readOnly}
-            diagnostics={diagnostics.filter((d) => d.fileId === file.id)}
+            diagnostics={marks}
             onView={onView}
             onPoint={() => wide && reveal()}
             onReveal={() => {
               setPane("preview");
+              setBeside("document");
               reveal();
             }}
             onSave={() => void tidyOnSave(file.id)}
@@ -529,12 +563,34 @@ function Editor({ session }: { session: Session }) {
           onClose={() => setProblems(false)}
         />
       )}
-      {!wide && isTyp && !readOnly && (
-        <SymbolBar view={view} history={session.undoManager(file.id)} />
+      {!wide && file && (isTyp || drawing) && !readOnly && (
+        <SymbolBar
+          view={view}
+          history={session.undoManager(file.id)}
+          symbols={drawing ? DIAGRAM_SYMBOLS : SYMBOLS}
+        />
       )}
     </section>
   );
-  const preview = <PreviewPane id={id} state={state} onReveal={reveal} />;
+  const besides = wide && drawing && file;
+  const aside = Boolean(besides) && beside === "diagram";
+  const preview = (
+    <div className="relative h-full">
+      <Shown when={!aside}>
+        <PreviewPane
+          id={id}
+          state={state}
+          onReveal={reveal}
+          switcher={besides && <Beside value={beside} onChange={setBeside} />}
+        />
+      </Shown>
+      {besides && (
+        <Shown when={aside}>
+          {diagramOf(file, drawing, <Beside value={beside} onChange={setBeside} />)}
+        </Shown>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
@@ -842,6 +898,35 @@ function Problems({
   );
 }
 
+function Beside({
+  value,
+  onChange,
+}: {
+  value: "diagram" | "document";
+  onChange: (v: "diagram" | "document") => void;
+}) {
+  return (
+    <ToggleButtonGroup
+      aria-label="Show"
+      selectionMode="single"
+      disallowEmptySelection
+      selectedKeys={[value]}
+      onSelectionChange={(keys) => onChange(keys.has("diagram") ? "diagram" : "document")}
+      className="flex shrink-0 gap-0.5"
+    >
+      {(["diagram", "document"] as const).map((id) => (
+        <ToggleButton
+          key={id}
+          id={id}
+          className="h-8 rounded-control px-2.5 text-sm font-medium text-muted hover:bg-hover data-selected:bg-cyan-tint data-selected:text-cyan pointer-coarse:h-10"
+        >
+          {id === "diagram" ? "Diagram" : "Document"}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+}
+
 /** Characters that take several taps on a phone keyboard. */
 const SYMBOLS = [
   "#",
@@ -863,6 +948,24 @@ const SYMBOLS = [
   "&",
   "^",
 ];
+const DIAGRAM_SYMBOLS = [
+  "-",
+  ">",
+  ":",
+  "{",
+  "[",
+  "(",
+  '"',
+  "|",
+  ";",
+  "=",
+  ",",
+  "<",
+  ".",
+  "_",
+  "#",
+  "%",
+];
 const PAIRS: Record<string, string> = {
   $: "$",
   "*": "*",
@@ -876,9 +979,11 @@ const PAIRS: Record<string, string> = {
 function SymbolBar({
   view,
   history,
+  symbols,
 }: {
   view: { current: EditorView | null };
   history: UndoManager | undefined;
+  symbols: string[];
 }) {
   // The keyboard would close if a tap here took the focus.
   const press = (run: (v: EditorView) => void) => ({
@@ -899,13 +1004,14 @@ function SymbolBar({
       <button type="button" aria-label="Redo" className={key} {...press(() => history?.redo())}>
         <Redo2 className="size-5" />
       </button>
-      {SYMBOLS.map((s) => (
+      {symbols.map((s) => (
         <button
           key={s}
           type="button"
           className={key}
           {...press((v) => {
-            const close = PAIRS[s];
+            // Diagrams are full of arrows, and these pairs belong to Typst.
+            const close = symbols === SYMBOLS || !"_<".includes(s) ? PAIRS[s] : undefined;
             if (close) wrap(v, s, close);
             else insertText(v, s);
           })}

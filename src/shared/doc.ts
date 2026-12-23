@@ -149,3 +149,27 @@ export function singleDiff(a: string, b: string) {
 }
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/** The .typ file that the others belong to, as far as one can tell from the outside. */
+export function guessMainOf(files: (readonly [path: string, text: string])[]): string | null {
+  const typ = files.filter(([p]) => extension(p) === "typ");
+  const top = typ.filter(([p]) => !dirName(p));
+  const main = (list: typeof typ) => list.find(([p]) => baseName(p) === "main.typ");
+  const used = new Set(
+    typ.flatMap(([, text]) =>
+      [...text.matchAll(/\b(?:include|import)\s*\(?\s*"([^"@][^"]*)"/g)].map((m) =>
+        baseName(m[1] ?? ""),
+      ),
+    ),
+  );
+  // Chapters and templates are used by another file.
+  const free = top.filter(([p]) => !used.has(p));
+  return (
+    (main(top) ??
+      free.find(([, text]) => /#set document|#show:|#import/.test(text)) ??
+      free[0] ??
+      top[0] ??
+      main(typ) ??
+      typ[0])?.[0] ?? null
+  );
+}

@@ -43,6 +43,8 @@ export interface StageProps {
   /** Names for people who cannot see the canvas. */
   nameOf: (i: number) => string;
   busy: boolean;
+  /** Shows all of every new picture, until someone zooms or moves it. */
+  follow?: boolean;
 }
 
 export function Stage(props: StageProps) {
@@ -62,6 +64,7 @@ export function Stage(props: StageProps) {
   const start = useRef<{ at: XY; moved: boolean; touch: boolean } | null>(null);
   const trail = useRef<XY[]>([]);
   const pin = useRef<XY | null>(null);
+  const moved = useRef(false);
   const live = useRef(props);
   live.current = props;
 
@@ -82,6 +85,7 @@ export function Stage(props: StageProps) {
   const showAll = useCallback(() => {
     const el = host.current;
     if (!el || !drawing) return;
+    moved.current = false;
     const { clientWidth: w, clientHeight: h } = el;
     const k = clampZoom(
       Math.min((w - 40) / drawing.width, (h - 60) / drawing.height, w < 640 ? 1.7 : 2.2),
@@ -93,6 +97,7 @@ export function Stage(props: StageProps) {
     });
   }, [drawing]);
   const zoom = useCallback((by: number, around?: XY) => {
+    moved.current = true;
     setView((v) => {
       const el = host.current;
       if (!v || !el) return v;
@@ -111,7 +116,7 @@ export function Stage(props: StageProps) {
     if (old?.drawing === drawing) return;
     before.current = { drawing, canvas };
     setWaiting(null);
-    if (!view) return showAll();
+    if (!view || (props.follow && !moved.current)) return showAll();
     if (!old?.canvas?.cell || !canvas?.world) return;
     const el = host.current;
     const middle: XY = [(el?.clientWidth ?? 0) / 2, (el?.clientHeight ?? 0) / 2];
@@ -127,6 +132,14 @@ export function Stage(props: StageProps) {
   useEffect(() => {
     if (before.current && canvas) before.current = { ...before.current, canvas };
   }, [canvas]);
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el || !props.follow) return;
+    const o = new ResizeObserver(() => !moved.current && showAll());
+    o.observe(el);
+    return () => o.disconnect();
+  }, [props.follow, showAll]);
 
   // A panel that opens over the lower part must not hide what it is about.
   const touched = selected[0];
@@ -165,6 +178,7 @@ export function Stage(props: StageProps) {
         ]);
       } else {
         const f = e.deltaMode ? 20 : 1;
+        moved.current = true;
         const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
         setView((v) => v && { ...v, x: v.x - dx * f, y: v.y - dy * f });
       }
@@ -304,6 +318,7 @@ export function Stage(props: StageProps) {
     host.current?.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, s);
     if (pointers.current.size === 2) {
+      moved.current = true;
       const [a = s, b = s] = [...pointers.current.values()];
       pinch.current = { size: distance(a, b), view, middle: mid(a, b) };
       action.current = null;
@@ -365,9 +380,10 @@ export function Stage(props: StageProps) {
       if (distance(start.current.at, s) < (touch ? 8 : 4)) return;
       start.current.moved = true;
     }
-    if (a.type === "pan")
+    if (a.type === "pan") {
+      moved.current = true;
       setView({ ...a.view, x: a.view.x + s[0] - a.from[0], y: a.view.y + s[1] - a.from[1] });
-    else if (a.type === "frame") setFrame([a.from, s]);
+    } else if (a.type === "frame") setFrame([a.from, s]);
     else if (a.type === "move") setSketch(canvas?.move(a.items, a.from, p, e.altKey) ?? null);
     else if (a.type === "handle")
       setSketch(canvas?.drag(a.item, a.handle, p, e.altKey, connectable(p, touch)) ?? null);

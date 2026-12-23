@@ -36,6 +36,7 @@ import * as Y from "yjs";
 import { diagramSource } from "../../shared/diagrams";
 import { extension, type FileEntry, isDiagramPath } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
+import { diagramLanguage } from "../diagram/language";
 import { findFigures, mentionsPackage } from "../figure/figure";
 import { canDraw } from "../figure/new";
 import type { Session } from "../lib/session";
@@ -73,6 +74,7 @@ export function CodeEditor(props: CodeEditorProps) {
   live.current = props;
   const text = session.text(file.id);
   const typst = extension(file.path) === "typ";
+  const diagram = diagramSource(file.path)?.id;
 
   useEffect(() => {
     if (!host.current || !text) return;
@@ -130,6 +132,7 @@ export function CodeEditor(props: CodeEditorProps) {
             indentWithTab,
           ]),
           typst ? [typstSyntax(), languageServer(session, file.id)] : [],
+          diagram ? diagramLanguage(diagram) : [],
           readOnly
             ? []
             : diagramButtons({
@@ -206,7 +209,7 @@ export function CodeEditor(props: CodeEditorProps) {
       view.current = null;
       v.destroy();
     };
-  }, [session, text, file.id, file.path, typst, readOnly]);
+  }, [session, text, file.id, file.path, typst, diagram, readOnly]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new editor needs its marks again
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { Contrast, LocateFixed, Minus, Plus, RotateCw, StretchHorizontal } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, messageOf } from "../lib/api";
 import type { SessionState } from "../lib/session";
 import { stored, useDark } from "../lib/theme";
@@ -11,10 +11,13 @@ export function PreviewPane({
   id,
   state,
   onReveal,
+  switcher,
 }: {
   id: string;
   state: SessionState;
   onReveal: () => void;
+  /** Leads to other things that can be shown here. */
+  switcher?: ReactNode;
 }) {
   const { preview, connection } = state;
   const frame = useRef<HTMLIFrameElement>(null);
@@ -60,6 +63,7 @@ export function PreviewPane({
   return (
     <section aria-label="Preview" className="flex h-full min-w-0 flex-col bg-table">
       <div className="flex h-11 shrink-0 items-center gap-0.5 px-2 pointer-coarse:h-12">
+        {switcher}
         <p className="mr-auto pl-1.5 text-sm text-muted tabular-nums">
           {ready && pages && `Page ${pages.current} of ${pages.total}`}
         </p>

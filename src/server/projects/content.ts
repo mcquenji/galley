@@ -4,9 +4,8 @@ import * as Y from "yjs";
 import {
   baseName,
   cleanPath,
-  dirName,
-  extension,
   filesMap,
+  guessMainOf,
   isTextPath,
   metaMap,
 } from "../../shared/doc.js";
@@ -122,15 +121,5 @@ export const writeZip = (files: Record<string, Uint8Array>, compress = true) =>
   zipSync(files, { level: compress ? 6 : 0 });
 
 /** The file to compile, for imports that do not name one. */
-export function guessMain(files: Map<string, Content>): string | null {
-  const typ = [...files].filter(([p, c]) => c.kind === "text" && extension(p) === "typ");
-  const top = typ.filter(([p]) => !dirName(p));
-  return (
-    (top.find(([p]) => p === "main.typ") ??
-      // A file that sets up the document rather than a chapter or a template.
-      top.find(([, c]) => c.kind === "text" && /#set document|#show:|#import/.test(c.text)) ??
-      top[0] ??
-      typ.find(([p]) => baseName(p) === "main.typ") ??
-      typ[0])?.[0] ?? null
-  );
-}
+export const guessMain = (files: Map<string, Content>) =>
+  guessMainOf([...files].flatMap(([p, c]) => (c.kind === "text" ? [[p, c.text] as const] : [])));

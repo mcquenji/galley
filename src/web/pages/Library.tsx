@@ -5,6 +5,7 @@ import {
   Files,
   Folder as FolderIcon,
   FolderPlus,
+  Import,
   LayoutTemplate,
   LogOut,
   Menu as MenuIcon,
@@ -37,6 +38,7 @@ import {
   toast,
 } from "../ui/controls";
 import { SettingsSection } from "../ui/settings";
+import { ImportTypst } from "./ImportTypst";
 import { NewDocument } from "./NewDocument";
 import { ProjectMenu } from "./ProjectMenu";
 
@@ -51,7 +53,7 @@ export function Library() {
   const navigate = useNavigate();
   const { data, error } = useQuery(libraryQuery);
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState<"document" | "template" | null>(null);
+  const [creating, setCreating] = useState<"document" | "template" | "import" | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [folderDialog, setFolderDialog] = useState<
     { parentId: string | null } | { folder: Folder } | null
@@ -227,6 +229,12 @@ export function Library() {
             />
           </label>
           {!view && (
+            // On phones, "New document" leads there too.
+            <Button look="quiet" className="max-sm:hidden" onPress={() => setCreating("import")}>
+              <Import /> Import
+            </Button>
+          )}
+          {!view && (
             <Button onPress={() => setFolderDialog({ parentId: folder?.id ?? null })}>
               <FolderPlus /> New folder
             </Button>
@@ -282,10 +290,18 @@ export function Library() {
       <Sheet title="Library" isOpen={navOpen} onClose={() => setNavOpen(false)}>
         {nav}
       </Sheet>
-      {creating && (
+      {creating === "import" && (
+        <ImportTypst
+          folderId={view ? null : (folder?.id ?? null)}
+          folderName={view ? null : (folder?.name ?? null)}
+          onClose={() => setCreating(null)}
+        />
+      )}
+      {creating && creating !== "import" && (
         <NewDocument
           asTemplate={creating === "template"}
           folderId={view ? null : (folder?.id ?? null)}
+          onImport={() => setCreating("import")}
           onClose={() => setCreating(null)}
         />
       )}

@@ -6,10 +6,10 @@ A self-hosted editor for [Typst](https://typst.app) documents: write together, s
 
 - Source with completion, hover docs, problems and formatting from [Tinymist](https://github.com/Myriad-Dreamin/tinymist), next to a live preview. Click in the preview to jump to the source; Ctrl+J goes the other way.
 - Several people in one document, with cursors. Share with people or by link, to edit or to view.
-- Projects with folders and files; a library with folders. Import and export as ZIP.
+- Projects with folders and files; a library with folders. Import and export as ZIP, and an import that takes over several projects from typst.app at once.
 - Start from the built-in templates, any [Typst Universe](https://typst.app/universe) template, or your own, which can be offered to everyone.
 - A canvas for figures: flowcharts, state machines, class diagrams, commutative diagrams, circuits and free drawings are made by hand and stay plain Typst code ([fletcher](https://typst.app/universe/package/fletcher), [CeTZ](https://typst.app/universe/package/cetz), [zap](https://typst.app/universe/package/zap)). Plots are set up in a form, with formulas and tables ([lilaq](https://typst.app/universe/package/lilaq)). Both open from code that is already there, too.
-- Diagrams in [draw.io](https://www.drawio.com), saved as `*.drawio.svg` in the project and used like any picture. Or written as text in Mermaid, Graphviz, D2 or WaveDrom: a file of its own that people and agents can edit, drawn by a package from Typst Universe.
+- Diagrams in [draw.io](https://www.drawio.com), saved as `*.drawio.svg` in the project and used like any picture. Or written as text in Mermaid, Graphviz, D2 or WaveDrom: a file of its own that people and agents can edit, drawn by a package from Typst Universe. The editor completes and highlights all four, draws the diagram beside the source while it is being written, and marks mistakes in their line.
 - Renaming or moving a file updates the paths to it in the source.
 - The source can be tidied up on Ctrl+S and when leaving a file. Everyone chooses for themselves.
 - A version is kept whenever nobody has typed for five minutes. Compare, name and restore them.

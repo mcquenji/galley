@@ -9,8 +9,8 @@ export interface DiagramSource {
   /** The first one is used for new files. */
   endings: string[];
   package: string;
-  /** Typst code that draws the file at a path. */
-  call: (path: string) => string;
+  /** Typst code that draws a source, which is given as code itself. */
+  draw: (source: string) => string;
   /** What a new file starts with. */
   example: string;
 }
@@ -22,7 +22,7 @@ export const DIAGRAM_SOURCES: DiagramSource[] = [
     about: "Flowcharts, sequences, classes, states, ER, Gantt",
     endings: ["mmd", "mermaid"],
     package: "merman:0.7.0",
-    call: (p) => `merman.mermaid(read("${p}"))`,
+    draw: (s) => `merman.mermaid(${s})`,
     example: `flowchart LR
   Idea --> Draft
   Draft --> Check{Good?}
@@ -36,7 +36,7 @@ export const DIAGRAM_SOURCES: DiagramSource[] = [
     about: "Graphs, trees and automata, arranged for you",
     endings: ["dot", "gv"],
     package: "diagraph:0.3.8",
-    call: (p) => `diagraph.render(read("${p}"))`,
+    draw: (s) => `diagraph.render(${s})`,
     example: `digraph {
   rankdir=LR
   node [shape=box]
@@ -51,7 +51,7 @@ export const DIAGRAM_SOURCES: DiagramSource[] = [
     about: "Architecture, containers and tables",
     endings: ["d2"],
     package: "tiago:0.1.0",
-    call: (p) => `tiago.render(read("${p}"))`,
+    draw: (s) => `tiago.render(${s})`,
     example: `direction: right
 Browser -> Server: request
 Server -> Database: query
@@ -64,7 +64,7 @@ Database: {shape: cylinder}
     about: "Timing of digital signals",
     endings: ["wavedrom"],
     package: "wavy:0.1.3",
-    call: (p) => `wavy.render(read("${p}"))`,
+    draw: (s) => `wavy.render(${s})`,
     example: `{
   signal: [
     { name: "clk", wave: "p......" },
@@ -79,6 +79,8 @@ Database: {shape: cylinder}
 export const diagramSource = (path: string) =>
   DIAGRAM_SOURCES.find((d) => d.endings.some((e) => path.toLowerCase().endsWith(`.${e}`)));
 
+/** Typst code that draws the file at a path. */
+export const callOf = (d: DiagramSource, path: string) => d.draw(`read("${path}")`);
 export const importOf = (d: DiagramSource) => `#import "@preview/${d.package}"`;
 
 /** Where the import has to go in a document, or null if it is there already. */

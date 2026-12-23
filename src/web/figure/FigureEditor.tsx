@@ -20,6 +20,7 @@ import type { PanelProps } from "./panel";
 import { plotProblem, readSeries } from "./plot";
 import { Stage } from "./Stage";
 import { useCanvas, useDrawing, useFigure } from "./use-figure";
+import { reason } from "./use-rendering";
 
 const KINDS: Partial<Record<Package, { kind: CanvasKind; Panel: ComponentType<PanelProps> }>> = {
   fletcher: { kind: flowKind, Panel: FlowPanel },
@@ -51,6 +52,7 @@ export default function FigureEditor({
   const old = open && pkg ? isOlder(open.source.version, PACKAGES[pkg].since) : false;
   const drawn = useDrawing(session, status, dirName(file.path), old ? null : open, kind);
   const canvas = useCanvas(kind, open, drawn);
+  const error = drawn.error && reason(drawn.error);
   const [chosen, setSelected] = useState<number[]>([]);
   const [tool, setTool] = useState<Tool | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -296,18 +298,17 @@ export default function FigureEditor({
                   usual={(canvas && kind?.usual(canvas)) ?? null}
                   nameOf={(i) => (figure && kind ? kind.nameOf(figure, i) : "")}
                   busy={drawn.busy}
+                  follow={plot}
                 />
-                {!drawn.drawing && !drawn.error && (
+                {!drawn.drawing && !error && (
                   <div className="absolute inset-0 grid place-items-center bg-white">
                     <Register state="working" className="size-10" />
                   </div>
                 )}
-                {(drawn.error || (drawn.drawing && kind && !drawn.drawing.geometry)) && (
+                {(error || (drawn.drawing && kind && !drawn.drawing.geometry)) && (
                   <div className="absolute bottom-3 left-3 max-w-[min(26rem,calc(100%-10rem))]">
-                    <Notice tone={drawn.error ? "error" : "warning"}>
-                      {(plot && figure && drawn.error
-                        ? plotProblem(figure, drawn.error)
-                        : drawn.error) ??
+                    <Notice tone={error ? "error" : "warning"}>
+                      {(plot && figure && error ? plotProblem(figure, error) : error) ??
                         "This figure can be seen here, but only be changed in the code."}
                     </Notice>
                   </div>

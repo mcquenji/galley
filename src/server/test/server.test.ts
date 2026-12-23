@@ -3,8 +3,14 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
-import { DIAGRAM_SOURCES, diagramSource, importOf, importPlace } from "../../shared/diagrams.js";
-import { filesMap, fileText, listFiles, singleDiff } from "../../shared/doc.js";
+import {
+  callOf,
+  DIAGRAM_SOURCES,
+  diagramSource,
+  importOf,
+  importPlace,
+} from "../../shared/diagrams.js";
+import { filesMap, fileText, listFiles, mainFile, singleDiff } from "../../shared/doc.js";
 import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
 import { project, session } from "../db/schema/index.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
@@ -36,6 +42,19 @@ const cursor = (t: Y.Text, at: number) =>
   Buffer.from(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(t, at))).toString(
     "base64",
   );
+
+test("an import can say which file is the main one", async () => {
+  const zip = zipSync({ "a.typ": strToU8("= A"), "b.typ": strToU8("= B"), "c.txt": strToU8("") });
+  const send = (main: string) => ada.api("POST", `/import?name=x&main=${main}`, undefined, zip);
+  const res = await send("b.typ");
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  const editor = await openEditor(s, ada.cookie, id);
+  expect(mainFile(editor.doc)?.path).toBe("b.typ");
+  editor.ws.close();
+  for (const wrong of ["c.txt", "nowhere.typ", "../b.typ"])
+    expect((await send(wrong)).status).toBe(422);
+});
 
 describe("access", () => {
   test("people without the role, or without a session, stay out", async () => {
@@ -427,7 +446,7 @@ describe("files, folders and templates", () => {
     for (const d of DIAGRAM_SOURCES) {
       const path = `diagrams/x.${d.endings[0]}`;
       files[path] = d.example;
-      main += `${importOf(d)}\n#${d.call(path)}\n`;
+      main += `${importOf(d)}\n#${callOf(d, path)}\n`;
       expect(diagramSource(path)).toBe(d);
       expect(importPlace(d, main)).toBeNull();
     }

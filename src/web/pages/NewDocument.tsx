@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { FileArchive, Search } from "lucide-react";
+import { FileArchive, Import, Search } from "lucide-react";
 import { useDeferredValue, useRef, useState } from "react";
 import { api, libraryQuery, messageOf } from "../lib/api";
 import { Button, Field, Notice, Sheet } from "../ui/controls";
@@ -23,10 +23,13 @@ const keyOf = (s: Source) => Object.values(s).join(":");
 export function NewDocument({
   asTemplate,
   folderId,
+  onImport,
   onClose,
 }: {
   asTemplate: boolean;
   folderId: string | null;
+  /** Goes on to the import from typst.app. */
+  onImport: () => void;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -178,9 +181,14 @@ export function NewDocument({
             {create.isPending ? "Creating…" : asTemplate ? "Create template" : "Create document"}
           </Button>
           {!asTemplate && (
-            <Button look="quiet" isDisabled={busy} onPress={() => zip.current?.click()}>
-              <FileArchive /> {upload.isPending ? "Importing…" : "Import a ZIP"}
-            </Button>
+            <>
+              <Button look="quiet" isDisabled={busy} onPress={() => zip.current?.click()}>
+                <FileArchive /> {upload.isPending ? "Importing…" : "Import a ZIP"}
+              </Button>
+              <Button look="quiet" isDisabled={busy} onPress={onImport}>
+                <Import /> Import from typst.app
+              </Button>
+            </>
           )}
           <input
             ref={zip}

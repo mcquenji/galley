@@ -46,7 +46,7 @@ const colors = HighlightStyle.define([
 ]);
 
 /** As deep as the line before, one step deeper after an opening bracket. */
-const indentation = indentService.of((cx, pos) => {
+export const indentation = indentService.of((cx, pos) => {
   const line = cx.state.doc.lineAt(pos);
   const before =
     cx.simulatedBreak === null
