@@ -38,6 +38,7 @@ import {
   newEntry,
   normalizeText,
 } from "./content.js";
+import { followMoves } from "./references.js";
 import type { Starters } from "./starters.js";
 import type { Universe } from "./universe.js";
 
@@ -662,15 +663,18 @@ export class Projects {
     return count;
   }
 
-  /** Renames or moves a file, or a folder with everything in it. */
-  move(room: Room, by: Actor, from: string, to: string) {
+  /**
+   * Renames or moves a file, or a folder with everything in it. Paths to it in
+   * the .typ files change along. Returns how many did.
+   */
+  move(room: Room, by: Actor, from: string, to: string): number {
     const list = listFiles(room.doc);
     const src = cleanPath(from);
     const affected = list.filter((f) => f.path === src || f.path.startsWith(`${src}/`));
     if (!src || !affected.length) throw new UserError(404, `There is no file "${from}".`);
     const dest = cleanPath(to);
     if (!dest) throw new UserError(422, `"${to.slice(0, 100)}" is not a valid file name.`);
-    if (dest === src) return;
+    if (dest === src) return 0;
     if (dest.startsWith(`${src}/`)) throw new UserError(409, "A folder can't be inside itself.");
     const single = affected.length === 1 ? affected[0] : undefined;
     if (single?.kind === "text" && single.path === src && !isTextPath(dest))
@@ -686,9 +690,29 @@ export class Projects {
       if (!cleanPath(n.path)) throw new UserError(422, `"${n.path}" would be too long.`);
       if (taken.has(n.path.toLowerCase())) throw new UserError(409, `"${n.path}" already exists.`);
     }
-    room.edit(new Edit(by), (files) => {
-      for (const n of next) files.get(n.id)?.set("path", n.path);
-    });
+    const moved = (path: string) =>
+      path === src || path.startsWith(`${src}/`) ? dest + path.slice(src.length) : path;
+    const edits = list
+      .filter((f) => f.kind === "text" && extension(f.path) === "typ")
+      .map((f) => {
+        const text = room.text(f.id);
+        const source = { path: f.path, text: text?.toString() ?? "" };
+        return { text, changes: followMoves(source, list, moved) };
+      });
+    const all = edits.flatMap((e) => e.changes);
+    room.edit(
+      new Edit(by),
+      (files) => {
+        for (const n of next) files.get(n.id)?.set("path", n.path);
+        for (const { text, changes } of edits)
+          for (const c of changes.toReversed()) {
+            if (c.to > c.from) text?.delete(c.from, c.to - c.from);
+            text?.insert(c.from, c.insert);
+          }
+      },
+      all.reduce((n, c) => n + Buffer.byteLength(c.insert), 0),
+    );
+    return all.filter((c) => c.to > c.from).length;
   }
 
   remove(room: Room, by: Actor, path: string) {

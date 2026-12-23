@@ -18,6 +18,10 @@ export interface LspDiagnostic {
   range: LspRange;
   severity?: number;
   message: string;
+  /** For errors in a package: the calls that led there, the innermost first. */
+  relatedInformation?: { location: { uri: string; range: LspRange } }[];
+  /** Where to show it, if not in the file it was reported for. */
+  path?: string;
 }
 
 interface Message {
@@ -34,7 +38,8 @@ export interface TinymistOptions {
   paths: TypstPaths;
   maxMb: number;
   log: Logger;
-  onDiagnostics(path: string, items: LspDiagnostic[]): void;
+  /** `source` is a path in the project, or the address of a file outside of it. */
+  onDiagnostics(source: string, items: LspDiagnostic[]): void;
   /** The preview asks to show a place in the source. */
   onShow(path: string, range: LspRange | null): void;
   onExit(): void;
@@ -190,7 +195,13 @@ export class Tinymist {
       } else this.write({ id: m.id, result: null });
     } else if (m.method === "textDocument/publishDiagnostics") {
       const p = m.params as { uri: string; diagnostics: LspDiagnostic[] };
-      this.o.onDiagnostics(this.relative(p.uri) ?? "", p.diagnostics);
+      const rel = this.relative(p.uri);
+      if (rel) this.o.onDiagnostics(rel, p.diagnostics);
+      else
+        this.o.onDiagnostics(
+          p.uri,
+          p.diagnostics.map((d) => this.whereCalled(p.uri, d)),
+        );
     } else if (typeof m.id === "number") {
       const p = this.pending.get(m.id);
       if (!p) return;
@@ -199,6 +210,16 @@ export class Tinymist {
       if (m.error) p.reject(new Error(m.error.message));
       else p.resolve(m.result);
     }
+  }
+
+  /** Moves an error from inside a package to the line in the project that caused it. */
+  private whereCalled(uri: string, d: LspDiagnostic): LspDiagnostic {
+    for (const { location } of d.relatedInformation ?? []) {
+      const path = this.relative(location.uri);
+      if (path) return { ...d, path, range: location.range };
+    }
+    const [, space, name, version] = /\/packages\/([^/]+)\/([^/]+)\/([^/]+)\//.exec(uri) ?? [];
+    return { ...d, path: name ? `@${space}/${name}:${version}` : "" };
   }
 
   /** The path inside the project, or null for packages and other files. */

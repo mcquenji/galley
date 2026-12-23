@@ -160,7 +160,11 @@ export class TypstCli {
           o.root,
           out,
         );
-        const messages = stderr.replaceAll(`${o.root}/`, "").trim();
+        const messages = stderr
+          .replaceAll(`${o.root}/`, "")
+          // The progress of downloading a package the first time it is used.
+          .replace(/^(?:downloading @|\s*[\d.]+ [KMG]?i?B \/ ).*$\n?/gm, "")
+          .trim();
         if (stopped) throw new CompileError(stopped);
         if (code !== 0)
           throw new CompileError(

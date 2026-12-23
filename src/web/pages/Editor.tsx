@@ -1,10 +1,11 @@
 import type { EditorView } from "@codemirror/view";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import {
   AlignLeft,
   ArrowLeft,
   Bold,
+  Copy,
   Download,
   Eye,
   FileArchive,
@@ -37,6 +38,7 @@ import {
 } from "react";
 import { Button as AriaButton, MenuSection, MenuTrigger, Separator } from "react-aria-components";
 import type { UndoManager } from "yjs";
+import { type DiagramSource, diagramSource, importOf } from "../../shared/diagrams";
 import {
   baseName,
   cleanPath,
@@ -51,12 +53,14 @@ import type { Diagnostic } from "../../shared/protocol";
 import { CodeEditor, insertText, offsetAt, prefixLines, wrap } from "../editor/CodeEditor";
 import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
 import { type FileActions, FileTree, join } from "../editor/FileTree";
+import { insertDiagram, NewDiagram } from "../editor/NewDiagram";
 import { Outline } from "../editor/Outline";
 import { PreviewPane } from "../editor/PreviewPane";
 import { ShareDialog } from "../editor/ShareDialog";
-import { api, download, messageOf } from "../lib/api";
+import { api, download, messageOf, settingsQuery } from "../lib/api";
 import { type Peer, Session, type SessionState, useSession } from "../lib/session";
 import { setTheme, stored, type Theme, useMedia, useTheme } from "../lib/theme";
+import { tidy } from "../lib/tidy";
 import {
   Avatar,
   Button,
@@ -69,6 +73,7 @@ import {
   Sheet,
   toast,
 } from "../ui/controls";
+import { SettingsSection } from "../ui/settings";
 
 type Pane = "files" | "write" | "preview";
 
@@ -101,6 +106,9 @@ function Editor({ session }: { session: Session }) {
   const [sharing, setSharing] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [diagram, setDiagram] = useState<string | null>(null);
+  const [picking, setPicking] = useState<{ folder: string; insert: boolean } | null>(null);
+  /** The file from which the user went to edit a diagram. */
+  const [back, setBack] = useState<string | null>(null);
   const view = useRef<EditorView | null>(null);
   const jump = useRef<{ file: string; at: (v: EditorView) => number } | null>(null);
   const readOnly = state.role === "viewer";
@@ -121,7 +129,10 @@ function Editor({ session }: { session: Session }) {
   // Leaving waits for the last changes to arrive, and asks if they do not.
   useBlocker({
     shouldBlockFn: async () => {
-      if (session.get().closed || (await session.flush(2_000))) return false;
+      if (session.get().closed) return false;
+      const { left, file } = live.current;
+      await Promise.race([left(file?.id), new Promise((r) => setTimeout(r, 1_500))]);
+      if (await session.flush(2_000)) return false;
       return !window.confirm(
         "Your last changes have not been saved. If you leave now, they are lost.\n\nLeave anyway?",
       );
@@ -178,40 +189,37 @@ function Editor({ session }: { session: Session }) {
       .then((d) => d && open(d.fileId, (v) => offsetAt(v.state.doc, d)))
       .catch(() => {});
   };
-  const format = (tries = 3) => {
-    const v = view.current;
-    if (!v || !file || readOnly) return;
-    session
-      .request("format", { fileId: file.id })
-      .then((r) => {
-        if (!r || view.current !== v) return;
-        const now = v.state.doc.toString();
-        // Someone typed meanwhile: the result belongs to a text that is gone.
-        if (r.base !== now) {
-          if (tries > 1) return format(tries - 1);
-          return toast("The text kept changing while it was being formatted. Try again.", "error");
-        }
-        if (r.text === now) return;
-        // Only what differs, so cursors stay where they are.
-        let from = 0;
-        while (from < now.length && now[from] === r.text[from]) from++;
-        let end = 0;
-        while (
-          end < Math.min(now.length, r.text.length) - from &&
-          now[now.length - 1 - end] === r.text[r.text.length - 1 - end]
-        )
-          end++;
-        v.dispatch({
-          changes: {
-            from,
-            to: now.length - end,
-            insert: r.text.slice(from, r.text.length - end),
-          },
-          userEvent: "input.format",
-        });
-      })
-      .catch((e) => toast(messageOf(e), "error"));
+  const format = () => {
+    if (file && !readOnly) tidy(session, file.id).catch((e) => toast(messageOf(e), "error"));
   };
+
+  // ── Tidying up on save ─────────────────────────────────────────────────
+
+  const { data: settings } = useQuery(settingsQuery);
+  const tidyOnSave = (fileId: string) => {
+    const f = files.find((x) => x.id === fileId);
+    if (!settings?.formatOnSave || readOnly || !f || extension(f.path) !== "typ") return;
+    // Quietly: nobody asked for it right now, and the next save tries again.
+    return tidy(session, fileId).catch(() => {});
+  };
+  /** Galley saves all the time, so a file counts as saved when its writer turns away from it. */
+  const left = (fileId: string | undefined) =>
+    fileId &&
+    session.untidy.has(fileId) &&
+    !state.peers.some((p) => p.file === fileId && p.id !== me.id)
+      ? tidyOnSave(fileId)
+      : undefined;
+  const live = useRef({ left, file });
+  live.current = { left, file };
+  const writing = wide || pane === "write" ? file?.id : undefined;
+  useEffect(() => () => void live.current.left(writing), [writing]);
+  useEffect(() => {
+    const hidden = () => {
+      if (document.visibilityState === "hidden") void live.current.left(live.current.file?.id);
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  }, []);
 
   // ── Files ──────────────────────────────────────────────────────────────
 
@@ -256,18 +264,32 @@ function Editor({ session }: { session: Session }) {
     };
     input.click();
   };
-  const newDiagram = async (folder: string, insert: boolean) => {
-    const path = freeName(files, join(folder, "diagram.drawio.svg"));
+  const newDiagram = async (kind: DiagramSource | null, folder: string, insert: boolean) => {
+    setPicking(null);
+    const path = freeName(files, join(folder, `diagram.${kind?.endings[0] ?? "drawio.svg"}`));
     try {
+      if (kind) {
+        const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
+          path,
+          text: kind.example,
+        });
+        if (insert && view.current) insertDiagram(view.current, kind, relative(path));
+        return openSource(r.id);
+      }
       await api.put(
         `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
         new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" }),
       );
-      if (insert && view.current) insertText(view.current, `#image("${relative(path)}")`);
+      if (insert && view.current) insertDiagram(view.current, null, relative(path));
       setDiagram(path);
     } catch (e) {
       toast(messageOf(e), "error");
     }
+  };
+  /** Opens a diagram that is written as text, and remembers the way back. */
+  const openSource = (fileId: string) => {
+    setBack(file?.id ?? null);
+    open(fileId);
   };
   const openDiagram = (written: string) => {
     const path = cleanPath(
@@ -276,7 +298,8 @@ function Editor({ session }: { session: Session }) {
         : new URL(written, `http://x/${file ? encodeURI(file.path) : ""}`).pathname,
     );
     const found = files.find((f) => f.path === (path && decodeURIComponent(path)));
-    if (found) setDiagram(found.path);
+    if (found && diagramSource(found.path)) openSource(found.id);
+    else if (found) setDiagram(found.path);
     else toast(`There is no diagram at "${written}".`, "error");
   };
   const actions: FileActions = {
@@ -288,11 +311,15 @@ function Editor({ session }: { session: Session }) {
       });
       if (!folder) open(r.id);
     },
-    diagram: (folder) => void newDiagram(folder, false),
+    diagram: (folder) => setPicking({ folder, insert: false }),
     upload: async (folder, list) => void (await upload(folder, list)),
     move: async (from, to) => {
       try {
-        await api.post(`/projects/${id}/move`, { from, to });
+        const { references: n } = await api.post<{ references: number }>(`/projects/${id}/move`, {
+          from,
+          to,
+        });
+        if (n) toast(`Updated ${n} ${n === 1 ? "path" : "paths"} in the source.`);
       } catch (e) {
         toast(messageOf(e), "error");
         throw e;
@@ -313,6 +340,14 @@ function Editor({ session }: { session: Session }) {
     },
   };
 
+  const written = file && diagramSource(file.path);
+  const copyCode = () => {
+    if (!file || !written) return;
+    navigator.clipboard
+      .writeText(`${importOf(written)}\n#${written.call(`/${file.path}`)}\n`)
+      .then(() => toast("Copied. Paste it where the diagram belongs."))
+      .catch(() => toast("The browser did not allow copying.", "error"));
+  };
   const diagramFile = diagram ? files.find((f) => f.path === diagram) : undefined;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const warnings = diagnostics.length - errors;
@@ -359,6 +394,16 @@ function Editor({ session }: { session: Session }) {
         )}
         <span className="min-w-0 flex-1 truncate px-1.5 text-sm font-medium">{file?.path}</span>
         {readOnly && <span className="px-2 text-sm text-muted">View only</span>}
+        {written && (
+          <Tool label="Copy the Typst code for this diagram" run={copyCode}>
+            <Copy />
+          </Tool>
+        )}
+        {written && back && back !== file.id && files.some((f) => f.id === back) && (
+          <Button look="quiet" onPress={() => open(back)}>
+            Done
+          </Button>
+        )}
         {isTyp && !readOnly && view && (
           <div role="toolbar" aria-label="Write" className="flex">
             {wide && (
@@ -383,10 +428,13 @@ function Editor({ session }: { session: Session }) {
             <Tool label="Insert picture" run={pickImages}>
               <ImagePlus />
             </Tool>
-            <Tool label="Insert diagram" run={() => void newDiagram("diagrams", true)}>
+            <Tool
+              label="Insert diagram"
+              run={() => setPicking({ folder: "diagrams", insert: true })}
+            >
               <Shapes />
             </Tool>
-            <Tool label="Tidy up the source (Shift+Alt+F)" run={() => format()}>
+            <Tool label="Tidy up the source (Shift+Alt+F)" run={format}>
               <AlignLeft />
             </Tool>
           </div>
@@ -412,7 +460,8 @@ function Editor({ session }: { session: Session }) {
               setPane("preview");
               reveal();
             }}
-            onFormat={() => format()}
+            onSave={() => void tidyOnSave(file.id)}
+            onFormat={format}
             onDefinition={definition}
             onFiles={insertFiles}
             onDiagram={openDiagram}
@@ -555,6 +604,12 @@ function Editor({ session }: { session: Session }) {
         />
       )}
       {renaming && <RenameDialog id={id} name={state.name} onClose={() => setRenaming(false)} />}
+      {picking && (
+        <NewDiagram
+          onPick={(kind) => void newDiagram(kind, picking.folder, picking.insert)}
+          onClose={() => setPicking(null)}
+        />
+      )}
       {diagram && diagramFile && !readOnly && (
         <DiagramEditor
           key={diagram}
@@ -989,6 +1044,8 @@ function MoreMenu({ id, compact, onShare }: { id: string; compact: boolean; onSh
           <Item id="light">Light theme</Item>
           <Item id="dark">Dark theme</Item>
         </MenuSection>
+        <Separator className="my-1 h-px bg-line" />
+        <SettingsSection />
       </MenuList>
     </MenuTrigger>
   );

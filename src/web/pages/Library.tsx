@@ -36,6 +36,7 @@ import {
   Sheet,
   toast,
 } from "../ui/controls";
+import { SettingsSection } from "../ui/settings";
 import { NewDocument } from "./NewDocument";
 import { ProjectMenu } from "./ProjectMenu";
 
@@ -400,6 +401,8 @@ function Account({ name, id, compact }: { name: string; id: string; compact?: bo
             <Item id="light">Light theme</Item>
             <Item id="dark">Dark theme</Item>
           </MenuSection>
+          <Separator className="my-1 h-px bg-line" />
+          <SettingsSection />
           <Separator className="my-1 h-px bg-line" />
           <Item icon={<Plug />} onAction={() => void navigate({ to: "/connect" })}>
             AI apps

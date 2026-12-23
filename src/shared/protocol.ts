@@ -9,6 +9,12 @@ export interface Me {
   image: string | null;
 }
 
+/** What a person has chosen for themselves, on every device. */
+export interface Settings {
+  /** Tidy up the source on Ctrl+S and when leaving a file. */
+  formatOnSave: boolean;
+}
+
 export interface Person {
   id: string;
   name: string;

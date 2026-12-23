@@ -278,7 +278,7 @@ export class Room {
 
   private scheduleTools() {
     if (!this.lsp) return;
-    this.lspTimer ??= setTimeout(() => this.flushLsp(), LSP_AFTER_MS);
+    this.lspTimer ??= setTimeout(() => void this.updateLsp(), LSP_AFTER_MS);
     this.diskTimer ??= setTimeout(() => {
       this.diskTimer = undefined;
       void this.syncDisk();
@@ -300,6 +300,15 @@ export class Room {
     if (this.lsp && fonts !== this.lspFonts) this.restartLanguageServer();
     else if (this.lsp && (mainFile(this.doc, files)?.path ?? "") !== this.previewMain)
       this.startPreview();
+  }
+
+  /** New files are written first: a text that uses one would not compile without it. */
+  private async updateLsp() {
+    clearTimeout(this.lspTimer);
+    this.lspTimer = undefined;
+    if (listFiles(this.doc).some((f) => f.kind !== "folder" && !this.workdir.has(f.path)))
+      await this.syncDisk();
+    this.flushLsp();
   }
 
   private flushLsp() {
@@ -428,8 +437,9 @@ export class Room {
     const ids = new Map(listFiles(this.doc).map((f) => [f.path, f.id]));
     const seen = new Set<string>();
     const out: Diagnostic[] = [];
-    for (const [rel, items] of this.diagnostics)
+    for (const [source, items] of this.diagnostics)
       for (const d of items) {
+        const rel = d.path ?? source;
         // The editor and the preview both compile, and both report.
         const key = JSON.stringify([rel, d.range, d.message]);
         if (seen.has(key) || out.length >= 200) continue;
@@ -477,7 +487,7 @@ export class Room {
     const lsp = this.lsp;
     if (!lsp) return null;
     await lsp.ready;
-    if (this.lspTimer) this.flushLsp();
+    if (this.lspTimer) await this.updateLsp();
     if (name === "format") {
       const { fileId } = params as Requests["format"]["params"];
       const file = listFiles(this.doc).find((f) => f.id === fileId);

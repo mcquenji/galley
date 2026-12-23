@@ -3,6 +3,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
+import { DIAGRAM_SOURCES, diagramSource, importOf, importPlace } from "../../shared/diagrams.js";
 import { filesMap, fileText, listFiles, singleDiff } from "../../shared/doc.js";
 import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
 import { project, session } from "../db/schema/index.js";
@@ -83,6 +84,14 @@ describe("access", () => {
     await until(() => viewer.ws.readyState === WebSocket.CLOSED, "viewer to be closed");
     editor.ws.close();
   });
+});
+
+test("settings belong to a person", async () => {
+  expect(await ada.json("GET", "/settings")).toEqual({ formatOnSave: false });
+  await ada.json("PATCH", "/settings", { formatOnSave: true });
+  await ada.json("PATCH", "/settings", { formatOnSave: true });
+  expect(await ada.json("GET", "/settings")).toEqual({ formatOnSave: true });
+  expect(await bob.json("GET", "/settings")).toEqual({ formatOnSave: false });
 });
 
 describe("editing together", () => {
@@ -269,6 +278,32 @@ describe("language server", () => {
     );
   });
 
+  test("an error in a package is shown where the document caused it", async () => {
+    const id = await create({
+      "main.typ": 'Hi\n#import "@preview/tiago:0.1.0"\n#tiago.render(read("a.d2"))\n',
+      "a.d2": "a -> {",
+    });
+    const a = await openEditor(s, ada.cookie, id);
+    const { items } = await a.event("diagnostics", (e) => e.items.length > 0);
+    expect(items).toMatchObject([{ path: "main.typ", from: { line: 2 }, severity: "error" }]);
+    expect(items[0]?.fileId).toBe(textOf(a.doc, "main.typ").id);
+    a.ws.close();
+  });
+
+  test("a new file is there for the text that uses it", async () => {
+    const id = await create({ "main.typ": "Hi\n" });
+    const a = await openEditor(s, ada.cookie, id);
+    await a.event("preview", (e) => e.state === "ready");
+    await ada.json("POST", `/projects/${id}/files`, { path: "neu/a.typ", text: "#let x = 1" });
+    textOf(a.doc, "main.typ").text.insert(0, '#import "neu/a.typ": x\n');
+    await ada.json("POST", `/projects/${id}/move`, { from: "neu", to: "alt" });
+    textOf(a.doc, "main.typ").text.insert(0, "#nope\n");
+    // Everything before the last edit has been compiled without a complaint.
+    const { items } = await a.event("diagnostics", (e) => e.items.length > 0);
+    expect(items.map((i) => i.message)).toEqual(["unknown variable: nope"]);
+    a.ws.close();
+  });
+
   test("formatting returns the new text", async () => {
     const id = await create({ "main.typ": "#let  a=1\n" });
     const a = await openEditor(s, ada.cookie, id);
@@ -332,6 +367,52 @@ describe("files, folders and templates", () => {
     expect(await paths()).toEqual(["main.typ", "parts/one.typ"]);
     expect((await post("remove", { path: "parts" })).status).toBe(200);
     expect(await paths()).toEqual(["main.typ"]);
+  });
+  test("moving a file changes the paths that lead to it", async () => {
+    const id = await create({
+      "main.typ": '#import "tools.typ"\n#include "parts/one.typ"\n#tools.note[See "tools.typ"]\n',
+      "tools.typ": "#let note(x) = x\n",
+      "parts/one.typ": '#import "../tools.typ": note\n#read("data.csv")\n',
+      "parts/data.csv": "1",
+    });
+    const a = await openEditor(s, ada.cookie, id);
+    const move = (from: string, to: string) =>
+      ada.json<{ references: number }>("POST", `/projects/${id}/move`, { from, to });
+    expect(await move("tools.typ", "lib/helpers.typ")).toEqual({ references: 2 });
+    expect(await move("parts", "kapitel")).toEqual({ references: 1 });
+    await until(
+      () => textOf(a.doc, "main.typ").text.toString().includes("kapitel"),
+      "the new paths",
+    );
+    expect(textOf(a.doc, "main.typ").text.toString()).toBe(
+      '#import "lib/helpers.typ" as tools\n#include "kapitel/one.typ"\n#tools.note[See "tools.typ"]\n',
+    );
+    expect(textOf(a.doc, "kapitel/one.typ").text.toString()).toBe(
+      '#import "../lib/helpers.typ": note\n#read("data.csv")\n',
+    );
+    expect((await ada.api("GET", `/projects/${id}/export?format=pdf`)).status).toBe(200);
+    a.ws.close();
+  });
+  test("every kind of written diagram compiles as it is inserted", async () => {
+    const files: Record<string, string> = {};
+    let main = "";
+    for (const d of DIAGRAM_SOURCES) {
+      const path = `diagrams/x.${d.endings[0]}`;
+      files[path] = d.example;
+      main += `${importOf(d)}\n#${d.call(path)}\n`;
+      expect(diagramSource(path)).toBe(d);
+      expect(importPlace(d, main)).toBeNull();
+    }
+    const id = await create({ ...files, "main.typ": main });
+    const paths = await s.deps.rooms.use(id, (r) => r.files());
+    expect(paths.every((f) => f.kind === "text")).toBe(true);
+    const res = await ada.api("GET", `/projects/${id}/export?format=pdf`);
+    expect(res.status, res.ok ? "" : await res.text()).toBe(200);
+  });
+  test("downloading a package is not mistaken for an error", async () => {
+    const id = await create({ "main.typ": '#import "@preview/bob-draw:0.1.1"\n#nope' });
+    const res = await ada.api("GET", `/projects/${id}/export?format=pdf`);
+    expect(await res.json()).toEqual({ error: "main.typ:2:1: error: unknown variable: nope" });
   });
   test("a shared template can be used by others, but not changed", async () => {
     const id = await create({ "main.typ": "= Vorlage", "logo.png": "\u0001\u0002" });
@@ -477,6 +558,10 @@ describe("agents", () => {
     });
     expect(edited).toMatchObject({ error: false });
     await until(() => textOf(a.doc, "main.typ").text.toString().includes("Hallo Ada."), "the edit");
+    await agent.call("write_file", { project: id, path: "a.typ", content: '#include "main.typ"' });
+    const moved = { project: id, action: "move", path: "main.typ", to: "text/haupt.typ" };
+    expect((await agent.call("manage_file", moved)).text).toContain("Changed 1 path in .typ files");
+    await agent.call("manage_file", { ...moved, path: "text/haupt.typ", to: "main.typ" });
     expect((await agent.call("list_versions", { project: id })).text).toContain(
       "Before changes by Test Agent (for Ada)",
     );

@@ -32,7 +32,7 @@ export const filesMap = (doc: Y.Doc) => doc.getMap<YFile>("files");
 export const metaMap = (doc: Y.Doc) => doc.getMap<unknown>("meta");
 
 const TEXT_EXTENSIONS = new Set(
-  "typ bib txt md csv tsv json yaml yml toml xml tex cbor-diag hayagriva csl tmtheme sublime-syntax py js ts c h cpp java r sql hs rs go sh html css".split(
+  "typ bib txt md csv tsv json yaml yml toml xml tex cbor-diag hayagriva csl tmtheme sublime-syntax py js ts c h cpp java r sql hs rs go sh html css mmd mermaid dot gv d2 wavedrom puml plantuml json5".split(
     " ",
   ),
 );

@@ -16,6 +16,10 @@ export class Workdir {
     private readonly loadBlob: (hash: string) => Promise<Uint8Array | null>,
   ) {}
 
+  has(path: string) {
+    return this.written.has(path);
+  }
+
   /** Resolves once the disk matches `files`. Calls run one after another. */
   sync(files: Map<string, DiskFile>): Promise<void> {
     const run = this.queue.catch(() => {}).then(() => this.apply(files));

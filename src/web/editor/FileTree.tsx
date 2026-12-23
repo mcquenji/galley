@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { type DragEvent, type ReactNode, useMemo, useState } from "react";
 import { MenuTrigger } from "react-aria-components";
+import { diagramSource } from "../../shared/diagrams";
 import {
   baseName,
   dirName,
@@ -76,7 +77,7 @@ function toTree(files: FileEntry[]): Node[] {
 }
 
 const iconOf = (path: string) =>
-  isDiagramPath(path) ? (
+  isDiagramPath(path) || diagramSource(path) ? (
     <Shapes />
   ) : isImagePath(path) ? (
     <FileImage />

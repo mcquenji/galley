@@ -41,6 +41,13 @@ export const userAccess = pgTable("user_access", {
   checkedAt: time("checked_at").notNull(),
 });
 
+export const userSettings = pgTable("user_settings", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  formatOnSave: boolean("format_on_save").default(false).notNull(),
+});
+
 /** When an agent last used the MCP server, per user and app. */
 export const oauthUsage = pgTable(
   "oauth_usage",

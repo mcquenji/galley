@@ -27,7 +27,8 @@ import {
 import { useEffect, useRef } from "react";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
-import { extension, type FileEntry } from "../../shared/doc";
+import { diagramSource } from "../../shared/diagrams";
+import { extension, type FileEntry, isDiagramPath } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
 import type { Session } from "../lib/session";
 import { languageServer, typstSyntax } from "./language";
@@ -41,6 +42,7 @@ export interface CodeEditorProps {
   /** The user put the cursor somewhere by pointing at it. */
   onPoint: () => void;
   onReveal: () => void;
+  onSave: () => void;
   onFormat: () => void;
   onDefinition: (offset: number) => void;
   /** Uploads files and returns the source that shows them. */
@@ -73,7 +75,7 @@ export function CodeEditor(props: CodeEditorProps) {
           Prec.high(
             keymap.of([
               // The browser would offer to save the page. Galley saves by itself.
-              { key: "Mod-s", run: () => true, preventDefault: true },
+              { key: "Mod-s", run: () => did(live.current.onSave()), preventDefault: true },
               { key: "Mod-j", run: () => did(live.current.onReveal()) },
               { key: "Shift-Alt-f", run: () => did(live.current.onFormat()) },
               {
@@ -307,12 +309,15 @@ function diagramButtons(open: (path: string) => void) {
   const find = (view: EditorView) => {
     const marks = [];
     for (const { from, to } of view.visibleRanges)
-      for (const m of view.state.sliceDoc(from, to).matchAll(/"([^"\n]+\.drawio\.svg)"/gi))
+      for (const m of view.state.sliceDoc(from, to).matchAll(/"([^"\n]+\.[^"\n]+)"/g)) {
+        const path = m[1] ?? "";
+        if (!isDiagramPath(path) && !diagramSource(path)) continue;
         marks.push(
-          Decoration.widget({ widget: new DiagramButton(m[1] ?? "", open), side: 1 }).range(
+          Decoration.widget({ widget: new DiagramButton(path, open), side: 1 }).range(
             from + m.index + m[0].length,
           ),
         );
+      }
     return Decoration.set(marks);
   };
   return ViewPlugin.fromClass(

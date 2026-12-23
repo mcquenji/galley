@@ -62,6 +62,8 @@ export class Session {
   private confirming = false;
   /** The files that hold unconfirmed changes. */
   readonly unsentFiles = new Set<string>();
+  /** The files that this user changed since they were last tidied up. */
+  readonly untidy = new Set<string>();
   /** The server has been told what it was missing when this connection began. */
   private answered = false;
   private readonly waiting = new Map<
@@ -104,7 +106,11 @@ export class Session {
     });
     // Text edits do not change the list of files, only edits to the entries do.
     filesMap(this.doc).observeDeep((events, transaction) => {
-      if (transaction.origin !== this) for (const e of events) this.unsentFiles.add(`${e.path[0]}`);
+      if (transaction.origin !== this)
+        for (const e of events) {
+          this.unsentFiles.add(`${e.path[0]}`);
+          if (e.target instanceof Y.Text) this.untidy.add(`${e.path[0]}`);
+        }
       if (events.some((e) => !(e.target instanceof Y.Text))) this.readFiles();
     });
     metaMap(this.doc).observe(() => this.readFiles());

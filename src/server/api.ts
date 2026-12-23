@@ -1,12 +1,14 @@
+import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { baseName } from "../shared/doc.js";
-import type { Me } from "../shared/protocol.js";
+import type { Me, Settings } from "../shared/protocol.js";
 import { type AccessService, DENY_MESSAGES } from "./auth/access.js";
 import type { Auth } from "./auth/auth.js";
 import { listConnections, revokeConnection } from "./auth/connections.js";
 import type { Db } from "./db/index.js";
+import { userSettings } from "./db/schema/index.js";
 import { UserError } from "./errors.js";
 import type { Logger } from "./logger.js";
 import { MAX_FILE, readZip } from "./projects/content.js";
@@ -109,6 +111,21 @@ export function createApi(deps: Deps) {
   };
 
   app.get("/me", (c) => c.json(c.get("me")));
+  app.get("/settings", async (c) => {
+    const [row] = await deps.db
+      .select()
+      .from(userSettings)
+      .where(eq(userSettings.userId, c.get("me").id));
+    return c.json({ formatOnSave: row?.formatOnSave ?? false } satisfies Settings);
+  });
+  app.patch("/settings", async (c) => {
+    const b = await body(c, z.object({ formatOnSave: z.boolean() }));
+    await deps.db
+      .insert(userSettings)
+      .values({ userId: c.get("me").id, ...b })
+      .onConflictDoUpdate({ target: userSettings.userId, set: b });
+    return c.json({ ok: true });
+  });
   app.get("/library", async (c) => c.json(await projects.library(c.get("me").id)));
   app.get("/people", async (c) =>
     c.json(await projects.people(c.get("me").id, c.req.query("q") ?? "")),
@@ -228,8 +245,10 @@ export function createApi(deps: Deps) {
   );
   app.post("/projects/:id/move", async (c) => {
     const b = await body(c, z.object({ from: z.string(), to: z.string() }));
-    await inRoom(c, "editor", (r) => projects.move(r, c.get("actor"), b.from, b.to));
-    return c.json({ ok: true });
+    const references = await inRoom(c, "editor", (r) =>
+      projects.move(r, c.get("actor"), b.from, b.to),
+    );
+    return c.json({ references });
   });
   app.post("/projects/:id/remove", async (c) => {
     const b = await body(c, z.object({ path: z.string() }));

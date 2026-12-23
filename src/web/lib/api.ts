@@ -4,6 +4,7 @@ import type {
   Me,
   Person,
   ProjectSummary,
+  Settings,
   VersionDetail,
   VersionInfo,
 } from "../../shared/protocol";
@@ -70,6 +71,11 @@ export const meQuery = queryOptions({
       throw e;
     }
   },
+  staleTime: 5 * 60_000,
+});
+export const settingsQuery = queryOptions({
+  queryKey: ["settings"],
+  queryFn: () => api.get<Settings>("/settings"),
   staleTime: 5 * 60_000,
 });
 export const libraryQuery = queryOptions({
