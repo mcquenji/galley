@@ -35,6 +35,7 @@ const geometry = (f: Figure): Geometry => {
   return {
     unit: 28.35,
     terminals: {},
+    matrix: [1, 0, 0, 1, 0, 0],
     nodes,
     grid: { u: -10, v: -10, x: at(1), y: at(-1) },
     items: Object.fromEntries(
@@ -44,7 +45,7 @@ const geometry = (f: Figure): Geometry => {
           i.i,
           {
             points: [],
-            matrix: [1, 0, 0, 1],
+            matrix: [1, 0, 0, 1, 0, 0],
             paths: [],
             box: [
               [0, 0],

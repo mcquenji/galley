@@ -67,3 +67,29 @@ const HEADS: Record<string, ReactNode> = {
   equals: <path d="M3 8h22M3 12h22" />,
 };
 export const arrowIcon = (id: string) => <Icon>{HEADS[id]}</Icon>;
+
+const DRAWINGS: Record<string, ReactNode> = {
+  line: <path d="M4 16L24 4" />,
+  arrow: (
+    <>
+      <path d="M4 16L20 6.4" />
+      <path d="M24 4l-6.400 1.300 2.700 4.400z" fill="currentColor" />
+    </>
+  ),
+  lines: <path d="M3 15l6-10 8 9 8-9" />,
+  curve: <path d="M3 14c4-13 8-10 11-4s7 6 11-5" />,
+  bezier: <path d="M4 16C4 4 24 16 24 4M4 16V8M24 4v8" />,
+  pen: <path d="M5 16l1.200-4.500L17 2.500l3.500 3.500L9.500 15zM14.500 4.700l3.500 3.500" />,
+  arc: <path d="M4 15a10.500 10.500 0 0 1 20 0" />,
+  rect: <path d="M3 4h22v12H3z" />,
+  circle: <circle cx="14" cy="10" r="7" />,
+  ellipse: <ellipse cx="14" cy="10" rx="11" ry="6" />,
+  polygon: <path d="M5 16L9 4l11 1 4 9-9-3z" />,
+  dot: <circle cx="14" cy="10" r="2.500" fill="currentColor" />,
+  text: PATHS.text,
+  formula: PATHS.formula,
+  axes: <path d="M7 18V3M4.500 5.500L7 3l2.500 2.500M4 15h20M21.500 12.500L24 15l-2.500 2.500" />,
+  grid: <path d="M4 3h20v14H4zM10.700 3v14M17.300 3v14M4 7.700h20M4 12.300h20" />,
+  angle: <path d="M24 16H4L18 3M12 16c0-2-.7-4-2.300-5.300" />,
+};
+export const drawIcon = (id: string) => <Icon>{DRAWINGS[id]}</Icon>;

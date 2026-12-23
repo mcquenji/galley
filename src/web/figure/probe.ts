@@ -7,6 +7,7 @@ import type { Figure } from "./figure";
  * The notes travel in the picture, as the address of a link nobody can see.
  */
 const PROBE = `#let _galley-round(p) = (calc.round(float(p.at(0)), digits: 3), calc.round(float(p.at(1)), digits: 3))
+#let _galley-matrix(m) = (m.at(0).at(0), m.at(1).at(0), m.at(0).at(1), m.at(1).at(1), m.at(0).at(3), m.at(1).at(3)).map(v => calc.round(float(v), digits: 5))
 #let _galley-state(ctx, key) = ctx.at("shared-state", default: (:)).at("fletcher", default: (:)).at(key, default: none)
 #let _galley-item(cetz, i, coords, body) = {
   if type(body) != array { return body }
@@ -32,7 +33,7 @@ const PROBE = `#let _galley-round(p) = (calc.round(float(p.at(0)), digits: 3), c
     let seen = r.ctx.at("galley", default: (:))
     seen.insert(str(i), (
       points: points,
-      matrix: (matrix.at(0).at(0), matrix.at(1).at(0), matrix.at(0).at(1), matrix.at(1).at(1)).map(v => calc.round(float(v), digits: 5)),
+      matrix: _galley-matrix(matrix),
       paths: paths.slice(0, calc.min(paths.len(), 60)),
       box: if r.bounds != none { (_galley-round(r.bounds.low), _galley-round(r.bounds.high)) },
       nodes: (_galley-state(ctx, "current-node"), _galley-state(r.ctx, "current-node")),
@@ -45,7 +46,7 @@ const PROBE = `#let _galley-round(p) = (calc.round(float(p.at(0)), digits: 3), c
   let pass = _galley-state(ctx, "pass")
   if pass not in (none, "final") { return (ctx: ctx) }
   let at(c) = _galley-round(cetz.coordinate.resolve(ctx, c).at(1))
-  let data = (unit: ctx.length / 1pt, items: ctx.at("galley", default: (:)), terminals: (:))
+  let data = (unit: ctx.length / 1pt, items: ctx.at("galley", default: (:)), terminals: (:), matrix: _galley-matrix(ctx.transform), down: cetz.version < version(0, 5, 0))
   for (name, anchors) in terminals {
     data.terminals.insert(name, anchors.map(a => at(name + "." + a)))
   }
@@ -81,10 +82,11 @@ const PROBE = `#let _galley-round(p) = (calc.round(float(p.at(0)), digits: 3), c
 export type XY = [number, number];
 /** A start, whether it closes, and lines ("l") or cubic curves ("c"). */
 export type Path = [XY, boolean, ["l" | "c", ...XY[]][]];
+/** From an item's own coordinates to those of the figure: two columns, then the shift. */
+export type Matrix = [number, number, number, number, number, number];
 export interface Placed {
   points: XY[];
-  /** How the item's own coordinates are turned and scaled: columns of a 2×2 matrix. */
-  matrix: [number, number, number, number];
+  matrix: Matrix;
   paths: Path[];
   box: [XY, XY] | null;
   /** From which to which node, counted over the whole figure, this item draws. */
@@ -95,6 +97,8 @@ export interface Geometry {
   unit: number;
   items: Record<string, Placed>;
   terminals: Record<string, XY[]>;
+  /** What applies to something added at the end. */
+  matrix: Matrix;
   nodes?: { uv: XY | null; pos: XY; low: XY; high: XY }[];
   /** Where the rows and columns of a diagram are, starting with number `u` and `v`. */
   grid?: { u: number; v: number; x: number[]; y: number[] };
@@ -194,8 +198,37 @@ export function readDrawing(svg: string): Omit<Drawing, "url"> & { svg: string }
     width: size("width"),
     height: size("height"),
     origin,
-    geometry: json ? (JSON.parse(json) as Geometry) : null,
+    geometry: json ? upward(JSON.parse(json)) : null,
     svg: new XMLSerializer().serializeToString(root),
+  };
+}
+/** Before version 0.5, CeTZ counted downward inside. */
+export function upward({ down, ...g }: Geometry & { down?: boolean }): Geometry {
+  if (!down) return g;
+  const flip = ([x, y]: XY): XY => [x, -y];
+  const turn = ([a, b, c, d, x, y]: Matrix): Matrix => [a, -b, c, -d, x, -y];
+  const each = <T, U>(of: Record<string, T>, f: (v: T) => U) =>
+    Object.fromEntries(Object.entries(of).map(([k, v]) => [k, f(v)]));
+  return {
+    ...g,
+    matrix: turn(g.matrix),
+    terminals: each(g.terminals, (t) => t.map(flip)),
+    items: each(g.items, (p) => ({
+      ...p,
+      points: p.points.map(flip),
+      matrix: turn(p.matrix),
+      paths: p.paths.map(
+        ([start, closed, segments]): Path => [
+          flip(start),
+          closed,
+          segments.map(([k, ...q]) => [k, ...q.map(flip)]),
+        ],
+      ),
+      box: p.box && [
+        [p.box[0][0], -p.box[1][1]],
+        [p.box[1][0], -p.box[0][1]],
+      ],
+    })),
   };
 }
 function transform(text: string) {

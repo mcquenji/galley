@@ -26,6 +26,18 @@ export const NEW_FIGURES: NewFigure[] = [
 )
 `,
   },
+  {
+    pkg: "cetz",
+    name: "Drawing",
+    about: "Lines, curves, shapes and formulas on a grid",
+    stem: "drawing",
+    code: `#import "${at("cetz")}"
+
+#cetz.canvas({
+  import cetz.draw: *
+})
+`,
+  },
 ];
 
 /** Whether there is a canvas for a package's figures. */

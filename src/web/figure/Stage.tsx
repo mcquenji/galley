@@ -60,6 +60,7 @@ export function Stage(props: StageProps) {
   const pointers = useRef(new Map<number, XY>());
   const pinch = useRef<{ size: number; view: View; middle: XY } | null>(null);
   const start = useRef<{ at: XY; moved: boolean; touch: boolean } | null>(null);
+  const trail = useRef<XY[]>([]);
   const pin = useRef<XY | null>(null);
   const live = useRef(props);
   live.current = props;
@@ -260,7 +261,9 @@ export function Stage(props: StageProps) {
   }, []);
   const add = (p: XY, free: boolean, touch: boolean) => {
     if (!tool || !canvas) return;
-    const list = [...places, p];
+    if (tool.places === "trail") return;
+    // Kept as they were aimed at, whether that was on the grid or not.
+    const list = [...places, tool.places === "many" ? canvas.snap(p, free) : p];
     if (tool.places === "many" || list.length < tool.places) {
       setPlaces(list);
       setSketch(placing(list, free, touch));
@@ -314,7 +317,8 @@ export function Stage(props: StageProps) {
     if (e.button === 1) action.current = { type: "pan", from: s, view };
     else if (tool) {
       action.current = { type: "place" };
-      setSketch(placing([...places, p], e.altKey, touch));
+      trail.current = [p];
+      if (tool.places !== "trail") setSketch(placing([...places, p], e.altKey, touch));
     } else {
       const h = handleAt(s, touch);
       const i = h ? null : itemAt(p, touch);
@@ -367,7 +371,14 @@ export function Stage(props: StageProps) {
     else if (a.type === "move") setSketch(canvas?.move(a.items, a.from, p, e.altKey) ?? null);
     else if (a.type === "handle")
       setSketch(canvas?.drag(a.item, a.handle, p, e.altKey, connectable(p, touch)) ?? null);
-    else setSketch(placing([...places, p], e.altKey, touch));
+    else if (tool?.places === "trail") {
+      trail.current.push(p);
+      setSketch(placing(trail.current, true, touch));
+    } else {
+      const began = tool?.places !== 1 && !places.length && start.current;
+      const list = began ? [toWorld(began.at), p] : [...places, p];
+      setSketch(placing(list, e.altKey, touch));
+    }
   };
 
   const onUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -410,6 +421,11 @@ export function Stage(props: StageProps) {
         const change = canvas.press(a.item, a.handle);
         if (change) commit({ change }, p);
       }
+    } else if (a.type === "place" && tool?.places === "trail") {
+      // The pen stays in the hand for the next stroke.
+      const g = moved ? placing(trail.current, true, touch) : null;
+      if (g?.change) commit({ ...g, change: { ...g.change, select: [] } }, p);
+      else setSketch(null);
     } else if (a.type === "place") {
       const first = toWorld(began.at);
       // Dragging sets two places at once: where it began, and where it ended.
@@ -420,7 +436,7 @@ export function Stage(props: StageProps) {
             commit(g, p);
             putAway();
           } else setSketch(null);
-        } else setPlaces([first, p]);
+        } else setPlaces([first, p].map((q) => canvas?.snap(q, e.altKey) ?? q));
       } else add(p, e.altKey, touch);
     }
   };

@@ -14,8 +14,8 @@ export interface Tool {
   name: string;
   group: string;
   icon: ReactNode;
-  /** How many places it takes. "many": as many as wanted, two at least. */
-  places: 1 | 2 | 3 | "many";
+  /** How many places it takes. "many": as many as wanted, two at least. "trail": a pen. */
+  places: 1 | 2 | 3 | "many" | "trail";
   /** Said while the tool waits for a place, one text per step. */
   hint: string[];
 }

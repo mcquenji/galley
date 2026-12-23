@@ -1,4 +1,4 @@
-import { Copy, Redo2, Trash2, Undo2 } from "lucide-react";
+import { BringToFront, Copy, Redo2, SendToBack, Trash2, Undo2 } from "lucide-react";
 import { type ComponentType, useEffect, useMemo, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { baseName, dirName, type FileEntry } from "../../shared/doc";
@@ -6,9 +6,11 @@ import { type Session, useSession } from "../lib/session";
 import { useMedia } from "../lib/theme";
 import { Button, cx, IconButton, Notice, Register } from "../ui/controls";
 import { isExpression } from "./code";
+import { DrawPanel } from "./DrawPanel";
+import { drawKind } from "./draw-kind";
 import { FlowPanel } from "./FlowPanel";
 import { Group, TextBox } from "./fields";
-import { isOlder, PACKAGES, type Package } from "./figure";
+import { isOlder, PACKAGES, type Package, reorder } from "./figure";
 import { flowKind } from "./flow-kind";
 import type { CanvasKind, Change, Tool } from "./kind";
 import type { PanelProps } from "./panel";
@@ -17,6 +19,7 @@ import { useCanvas, useDrawing, useFigure } from "./use-figure";
 
 const KINDS: Partial<Record<Package, { kind: CanvasKind; Panel: ComponentType<PanelProps> }>> = {
   fletcher: { kind: flowKind, Panel: FlowPanel },
+  cetz: { kind: drawKind, Panel: DrawPanel },
 };
 
 /** Draws and changes a figure whose code stays an ordinary part of a file. */
@@ -63,6 +66,12 @@ export default function FigureEditor({
   const duplicate = () => {
     const c = canvas?.duplicate(selected);
     if (c) change(c);
+  };
+
+  const arrange = (to: "front" | "back") => {
+    if (!figure || only === null) return;
+    edit(reorder(figure, only, to));
+    select([to === "front" ? count - 1 : 0]);
   };
 
   useEffect(() => {
@@ -135,13 +144,23 @@ export default function FigureEditor({
         </Group>
       )}
       {selected.length > 0 && (
-        <div className="flex gap-2 px-4 pb-5">
-          <Button onPress={duplicate}>
+        <div className="flex flex-wrap gap-2 px-4 pb-5">
+          <Button className="px-3" onPress={duplicate}>
             <Copy /> Duplicate
           </Button>
-          <Button onPress={remove}>
+          <Button className="px-3" onPress={remove}>
             <Trash2 /> Delete
           </Button>
+          {only !== null && figure.form === "block" && count > 1 && (
+            <>
+              <IconButton label="To the front" onPress={() => arrange("front")}>
+                <BringToFront />
+              </IconButton>
+              <IconButton label="To the back" onPress={() => arrange("back")}>
+                <SendToBack />
+              </IconButton>
+            </>
+          )}
         </div>
       )}
     </>
