@@ -34,6 +34,7 @@ Files ending in .drawio.svg are draw.io diagrams, used with #image.
 Figures drawn with these packages can also be changed by hand on a canvas:
 - @preview/fletcher:0.6.0 (#diagram): flowcharts, automata, class diagrams, commutative diagrams
 - @preview/cetz:0.5.3 (#cetz.canvas): free drawings
+- @preview/zap:0.6.0 (#zap.circuit): electronic circuits; name the parts and join wires to their pins, such as "q1.b"
 Put each in a file of its own, such as figures/flow.typ, with its import and one plain call, and show it with #include. Write positions as numbers and one item per line: loops and variables cannot be dragged.
 Set the document's title with #set document(title: "...") – exports are named after it.`;
 

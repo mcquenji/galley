@@ -45,10 +45,12 @@ const PROBE = `#let _galley-round(p) = (calc.round(float(p.at(0)), digits: 3), c
 #let _galley-end(cetz, terminals) = (ctx => {
   let pass = _galley-state(ctx, "pass")
   if pass not in (none, "final") { return (ctx: ctx) }
-  let at(c) = _galley-round(cetz.coordinate.resolve(ctx, c).at(1))
+  let at(c) = _galley-round(cetz.util.apply-transform(ctx.transform, cetz.coordinate.resolve(ctx, c).at(1)))
   let data = (unit: ctx.length / 1pt, items: ctx.at("galley", default: (:)), terminals: (:), matrix: _galley-matrix(ctx.transform), down: cetz.version < version(0, 5, 0))
   for (name, anchors) in terminals {
-    data.terminals.insert(name, anchors.map(a => at(name + "." + a)))
+    let known = if name in ctx.nodes { (ctx.nodes.at(name).anchors)(()) } else { () }
+    data.terminals.insert(name, (:))
+    for a in anchors { if a in known { data.terminals.at(name).insert(a, at(name + "." + a)) } }
   }
   if pass != none {
     let nodes = _galley-state(ctx, "nodes")
@@ -96,7 +98,8 @@ export interface Geometry {
   /** Points per unit. */
   unit: number;
   items: Record<string, Placed>;
-  terminals: Record<string, XY[]>;
+  /** Where the connections of named components are. */
+  terminals: Record<string, Record<string, XY>>;
   /** What applies to something added at the end. */
   matrix: Matrix;
   nodes?: { uv: XY | null; pos: XY; low: XY; high: XY }[];
@@ -212,7 +215,7 @@ export function upward({ down, ...g }: Geometry & { down?: boolean }): Geometry 
   return {
     ...g,
     matrix: turn(g.matrix),
-    terminals: each(g.terminals, (t) => t.map(flip)),
+    terminals: each(g.terminals, (t) => each(t, flip)),
     items: each(g.items, (p) => ({
       ...p,
       points: p.points.map(flip),

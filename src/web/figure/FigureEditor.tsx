@@ -5,6 +5,8 @@ import { baseName, dirName, type FileEntry } from "../../shared/doc";
 import { type Session, useSession } from "../lib/session";
 import { useMedia } from "../lib/theme";
 import { Button, cx, IconButton, Notice, Register } from "../ui/controls";
+import { CircuitPanel } from "./CircuitPanel";
+import { circuitKind } from "./circuit-kind";
 import { isExpression } from "./code";
 import { DrawPanel } from "./DrawPanel";
 import { drawKind } from "./draw-kind";
@@ -20,6 +22,7 @@ import { useCanvas, useDrawing, useFigure } from "./use-figure";
 const KINDS: Partial<Record<Package, { kind: CanvasKind; Panel: ComponentType<PanelProps> }>> = {
   fletcher: { kind: flowKind, Panel: FlowPanel },
   cetz: { kind: drawKind, Panel: DrawPanel },
+  zap: { kind: circuitKind, Panel: CircuitPanel },
 };
 
 /** Draws and changes a figure whose code stays an ordinary part of a file. */
@@ -107,7 +110,7 @@ export default function FigureEditor({
       className={cx(
         "flex shrink-0 cursor-pointer items-center rounded-control text-ink transition-colors enabled:hover:bg-hover disabled:opacity-50 aria-pressed:bg-cyan-tint",
         wide
-          ? "h-9 w-full gap-2.5 px-2 text-left text-sm"
+          ? "min-h-9 w-full gap-2.5 px-2 py-1 text-left text-sm leading-tight"
           : "h-16 w-18 flex-col justify-center gap-1 text-center text-[11px] leading-tight",
       )}
     >

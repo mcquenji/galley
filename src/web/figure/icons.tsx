@@ -69,6 +69,9 @@ const HEADS: Record<string, ReactNode> = {
 export const arrowIcon = (id: string) => <Icon>{HEADS[id]}</Icon>;
 
 const DRAWINGS: Record<string, ReactNode> = {
+  wire: <path d="M3 15h11V5h11" />,
+  corners: <path d="M3 5h7v10h8V5h7" />,
+  open: <circle cx="14" cy="10" r="2.800" />,
   line: <path d="M4 16L24 4" />,
   arrow: (
     <>

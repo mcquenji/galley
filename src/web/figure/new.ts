@@ -38,6 +38,18 @@ export const NEW_FIGURES: NewFigure[] = [
 })
 `,
   },
+  {
+    pkg: "zap",
+    name: "Circuit",
+    about: "Electronic components, logic gates and wires",
+    stem: "circuit",
+    code: `#import "${at("zap")}"
+
+#zap.circuit({
+  import zap: *
+})
+`,
+  },
 ];
 
 /** Whether there is a canvas for a package's figures. */
