@@ -234,7 +234,7 @@ export function FileTree({
   return (
     <section
       aria-label="Files"
-      className="min-h-24 data-over:outline-2 data-over:-outline-offset-2 data-over:outline-cyan"
+      className="min-h-24 shrink-0 data-over:outline-2 data-over:-outline-offset-2 data-over:outline-cyan"
       {...drop("")}
     >
       <div className="flex h-11 items-center justify-between pl-2">

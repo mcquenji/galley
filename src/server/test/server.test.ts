@@ -557,9 +557,11 @@ describe("agents", () => {
     expect(made.error).toBe(false);
     const b = await create({ "main.typ": "b" }, "Sortiert B");
     // Finds the folder that is there, whatever the case.
-    expect((await organize({ action: "move_project", project: b, to: "fach/ws/" })).error).toBe(
-      false,
+    expect((await organize({ action: "move_project", project: b, to: "fach/ws/" })).text).toBe(
+      "Moved to Fach/WS.",
     );
+    // The folder around it is not empty, either.
+    expect((await agent.call("list_projects", {})).text).not.toMatch(/without projects:.*Fach/);
     expect(await where("Sortiert A")).toBe("Fach/WS");
     expect(await where("Sortiert B")).toBe("Fach/WS");
     const l = await ada.json<Library>("GET", "/library");

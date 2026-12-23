@@ -141,7 +141,10 @@ export function buildMcpServer(ctx: McpContext) {
       const found = l.projects.filter(
         (p) => !p.trashedAt && (!q || `${p.name} ${p.title ?? ""}`.toLowerCase().includes(q)),
       );
-      const used = new Set(l.projects.map((p) => p.folderId));
+      // With the folders around them.
+      const used = new Set<string>();
+      for (const p of l.projects)
+        for (let f = p.folderId; f && !used.has(f); f = names.get(f)?.parentId ?? null) used.add(f);
       const empty = l.folders.filter((f) => !used.has(f.id)).map((f) => folderPath(names, f.id));
       const out = found.map(
         (p) => line(p) + (p.folderId ? ` · in folder ${folderPath(names, p.folderId)}` : ""),
@@ -419,17 +422,20 @@ export function buildMcpServer(ctx: McpContext) {
       }),
     },
     async ({ action, project: id, folder, to }) => {
+      // As it is written in the library, which may differ from how it was asked for.
+      const nameOf = async (f: string | null) =>
+        folderPath(new Map((await projects.library(me)).folders.map((x) => [x.id, x])), f);
       if (action === "move_project") {
         if (!id || to === undefined) return fail("Give the project, and the folder as `to`.");
         await projects.need(me, id, "viewer");
         const target = await projects.folderAt(me, to, true);
         await projects.place(me, id, target);
-        return text(target ? `Moved to ${to}.` : "Moved to the top level.");
+        return text(target ? `Moved to ${await nameOf(target)}.` : "Moved to the top level.");
       }
       if (!folder) return fail("Name the folder with `folder`.");
       if (action === "create_folder") {
-        await projects.folderAt(me, folder, true);
-        return text(`The folder ${folder} exists now.`);
+        const made = await projects.folderAt(me, folder, true);
+        return text(`The folder ${await nameOf(made)} exists now.`);
       }
       if (action === "move_folder") {
         if (!to) return fail("Say where to move it with `to`.");
