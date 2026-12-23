@@ -6,7 +6,7 @@ import type { Deps } from "../api.js";
 import type { AgentScope } from "../auth/scopes.js";
 import { UserError } from "../errors.js";
 import { type Content, checkFiles, MAX_TEXT, normalizeText } from "../projects/content.js";
-import type { Actor } from "../projects/service.js";
+import { type Actor, folderPath } from "../projects/service.js";
 import { Edit, type Room } from "../rooms/room.js";
 import { CompileError } from "../typst/cli.js";
 
@@ -38,6 +38,10 @@ const fail = (t: string): Result => ({ ...text(t), isError: true });
 
 const project = z.uuid().describe("Project id, from list_projects.");
 const path = z.string().max(300).describe("Path inside the project, such as chapters/intro.typ.");
+const libraryFolder = z
+  .string()
+  .max(300)
+  .describe("Folder in the user's library, such as Uni/Software Engineering.");
 
 export function buildMcpServer(ctx: McpContext) {
   const icon = new URL("/icon-192.png", ctx.baseURL).toString();
@@ -133,20 +137,18 @@ export function buildMcpServer(ctx: McpContext) {
     async ({ query }) => {
       const l = await projects.library(me);
       const names = new Map(l.folders.map((f) => [f.id, f]));
-      const folderPath = (id: string | null): string => {
-        const f = id ? names.get(id) : undefined;
-        return f ? [folderPath(f.parentId), f.name].filter(Boolean).join("/") : "";
-      };
       const q = query?.toLowerCase();
       const found = l.projects.filter(
         (p) => !p.trashedAt && (!q || `${p.name} ${p.title ?? ""}`.toLowerCase().includes(q)),
       );
-      if (!found.length) return text(q ? "No project matches." : "There are no projects yet.");
-      return text(
-        found
-          .map((p) => line(p) + (p.folderId ? ` · in folder ${folderPath(p.folderId)}` : ""))
-          .join("\n"),
+      const used = new Set(l.projects.map((p) => p.folderId));
+      const empty = l.folders.filter((f) => !used.has(f.id)).map((f) => folderPath(names, f.id));
+      const out = found.map(
+        (p) => line(p) + (p.folderId ? ` · in folder ${folderPath(names, p.folderId)}` : ""),
       );
+      if (!found.length) out.push(q ? "No project matches." : "There are no projects yet.");
+      if (!q && empty.length) out.push(`Folders without projects: ${empty.join(", ")}`);
+      return text(out.join("\n"));
     },
   );
 
@@ -376,12 +378,14 @@ export function buildMcpServer(ctx: McpContext) {
           .record(z.string(), z.string().max(MAX_TEXT))
           .optional()
           .describe("Text files by path. The one to compile should be main.typ."),
+        folder: libraryFolder.optional(),
       }),
     },
-    async ({ name, template, files }) => {
+    async ({ name, template, files, folder }) => {
       const [from, ref = ""] = template?.split(":") ?? [];
       const id = await projects.create(ctx.actor, {
         name,
+        folderId: folder ? await projects.folderAt(me, folder, true) : null,
         source: files
           ? { from: "files", files: fromTexts(files) }
           : from === "starter"
@@ -393,6 +397,49 @@ export function buildMcpServer(ctx: McpContext) {
                 : { from: "blank" },
       });
       return text(`Created "${name}": ${id}\n${url(id)}`);
+    },
+  );
+
+  tool(
+    "organize_library",
+    {
+      title: "Organize the library",
+      description:
+        "Sorts projects into folders of the user's library, and creates, moves, renames or deletes these folders. Folders are named by path, such as Uni/Software Engineering, and missing ones are created. Deleting a folder keeps its projects, which move one level up. Everyone sorts shared projects their own way, so this changes nothing for others. For files inside a project, use manage_file.",
+      scope: "projects:write",
+      input: z.object({
+        action: z.enum(["move_project", "create_folder", "move_folder", "delete_folder"]),
+        project: project.optional().describe("Project id, for move_project."),
+        folder: libraryFolder.optional().describe("The folder to create, move or delete."),
+        to: libraryFolder
+          .optional()
+          .describe(
+            "For move_project: the folder to put it in, or / for the top level. For move_folder: the new path, with the folder's name.",
+          ),
+      }),
+    },
+    async ({ action, project: id, folder, to }) => {
+      if (action === "move_project") {
+        if (!id || to === undefined) return fail("Give the project, and the folder as `to`.");
+        await projects.need(me, id, "viewer");
+        const target = await projects.folderAt(me, to, true);
+        await projects.place(me, id, target);
+        return text(target ? `Moved to ${to}.` : "Moved to the top level.");
+      }
+      if (!folder) return fail("Name the folder with `folder`.");
+      if (action === "create_folder") {
+        await projects.folderAt(me, folder, true);
+        return text(`The folder ${folder} exists now.`);
+      }
+      if (action === "move_folder") {
+        if (!to) return fail("Say where to move it with `to`.");
+        await projects.moveFolder(me, folder, to);
+        return text(`Moved ${folder} to ${to}.`);
+      }
+      const gone = await projects.folderAt(me, folder);
+      if (!gone) return fail("The top level can't be deleted.");
+      await projects.deleteFolder(me, gone);
+      return text(`Deleted the folder ${folder}. What was in it moved one level up.`);
     },
   );
 

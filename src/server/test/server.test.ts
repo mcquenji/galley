@@ -547,6 +547,47 @@ describe("agents", () => {
     const reader = await connectAgent(s, ada.cookie, "projects:read offline_access");
     expect((await reader.call("upload_file", { project: id, path: "/" })).error).toBe(true);
   });
+  test("sort projects into library folders", async () => {
+    const agent = await connectAgent(s, ada.cookie, "projects:read projects:write offline_access");
+    const organize = (args: Record<string, unknown>) => agent.call("organize_library", args);
+    const where = async (name: string) =>
+      (await agent.call("list_projects", { query: name })).text.split(" · in folder ")[1] ?? "";
+
+    const made = await agent.call("create_project", { name: "Sortiert A", folder: "Fach/WS" });
+    expect(made.error).toBe(false);
+    const b = await create({ "main.typ": "b" }, "Sortiert B");
+    // Finds the folder that is there, whatever the case.
+    expect((await organize({ action: "move_project", project: b, to: "fach/ws/" })).error).toBe(
+      false,
+    );
+    expect(await where("Sortiert A")).toBe("Fach/WS");
+    expect(await where("Sortiert B")).toBe("Fach/WS");
+    const l = await ada.json<Library>("GET", "/library");
+    expect(l.folders.filter((f) => f.name === "WS" && f.parentId)).toHaveLength(1);
+
+    await organize({ action: "move_folder", folder: "Fach/WS", to: "Archiv/2026" });
+    expect(await where("Sortiert B")).toBe("Archiv/2026");
+    expect((await agent.call("list_projects", {})).text).toMatch(/without projects: .*Fach/);
+    for (const to of ["Archiv/2026/x/y", "Fach"])
+      expect((await organize({ action: "move_folder", folder: "Archiv/2026", to })).error).toBe(
+        true,
+      );
+
+    await organize({ action: "delete_folder", folder: "Archiv/2026" });
+    expect(await where("Sortiert B")).toBe("Archiv");
+    await organize({ action: "move_project", project: b, to: "/" });
+    expect(await where("Sortiert B")).toBe("");
+    expect((await organize({ action: "delete_folder", folder: "Gibt es nicht" })).error).toBe(true);
+
+    // Folders of others stay out of reach.
+    const other = await connectAgent(s, bob.cookie, "projects:read projects:write offline_access");
+    expect((await other.call("list_projects", {})).text).not.toContain("Archiv");
+    const theirs = await other.call("organize_library", {
+      action: "delete_folder",
+      folder: "Fach",
+    });
+    expect(theirs.error).toBe(true);
+  });
   test("cannot write with read access only", async () => {
     const id = await create({ "main.typ": "x" });
     const agent = await connectAgent(s, ada.cookie, "projects:read offline_access");

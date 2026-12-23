@@ -377,6 +377,35 @@ export class Projects {
     });
   }
 
+  /** The library folder with a path like "Uni/Software Engineering", or null for the top level. */
+  async folderAt(userId: string, path: string, create = false): Promise<string | null> {
+    const names = folderNames(path);
+    if (!names.length) return null;
+    const all = new Map(
+      (await this.db.select().from(folder).where(eq(folder.userId, userId))).map((f) => [f.id, f]),
+    );
+    const wanted = names.join("/").toLowerCase();
+    for (const f of all.values()) if (folderPath(all, f.id).toLowerCase() === wanted) return f.id;
+    if (!create) throw new UserError(404, `There is no folder "${names.join("/")}".`);
+    const parent = await this.folderAt(userId, names.slice(0, -1).join("/"), true);
+    return this.createFolder(userId, names.at(-1) ?? "", parent);
+  }
+
+  /** Moves or renames a library folder, with everything in it. */
+  async moveFolder(userId: string, from: string, to: string) {
+    const id = await this.folderAt(userId, from);
+    const names = folderNames(to);
+    const name = names.at(-1);
+    if (!id || !name) throw new UserError(422, "Give the folder a name.");
+    const [src, dest] = [folderNames(from), names].map((n) => `${n.join("/")}/`.toLowerCase());
+    if (src !== dest && dest?.startsWith(src ?? ""))
+      throw new UserError(409, "A folder can't be inside itself.");
+    const taken = await this.folderAt(userId, to).catch(() => null);
+    if (taken && taken !== id) throw new UserError(409, `"${names.join("/")}" already exists.`);
+    const parentId = await this.folderAt(userId, names.slice(0, -1).join("/"), true);
+    await this.updateFolder(userId, id, { name, parentId });
+  }
+
   async place(userId: string, projectId: string, folderId: string | null) {
     await this.need(userId, projectId, "viewer");
     if (!folderId) {
@@ -695,6 +724,20 @@ const projectName = (raw: string) => {
   if (!name) throw new UserError(422, "Give the project a name.");
   return name;
 };
+const folderNames = (path: string) =>
+  path
+    .split("/")
+    .filter((n) => n.trim())
+    .map(folderName);
+
+/** Where a library folder is, such as "Uni/Software Engineering". */
+export function folderPath(
+  folders: ReadonlyMap<string, { name: string; parentId: string | null }>,
+  id: string | null,
+): string {
+  const f = id ? folders.get(id) : undefined;
+  return f ? [folderPath(folders, f.parentId), f.name].filter(Boolean).join("/") : "";
+}
 const folderName = (raw: string) => {
   const name = raw.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!name) throw new UserError(422, "Give the folder a name.");
