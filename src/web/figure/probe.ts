@@ -1,4 +1,4 @@
-import { children, digits, parse, type Span } from "./code";
+import { children, digits, named, parse, type Span } from "./code";
 import type { Figure } from "./figure";
 
 /**
@@ -149,7 +149,11 @@ export function drawingSource({ figure, before, coords, terminals, probe }: Requ
 #set page(width: auto, height: auto, margin: ${MARGIN}pt, fill: none)
 `;
   const { text, items, source, body, form } = figure;
-  if (!probe) return head + text;
+  if (!probe) {
+    // A width in percent needs a page to be measured against.
+    const wide = named(figure.call, "width")?.code.includes("%");
+    return head + (wide ? `#block(width: 16cm)[${text}]` : text);
+  }
   const cetz = source.pkg === "cetz" ? "_galley-package" : "_galley-package.cetz";
   const list = (codes: string[]) => `(${codes.map((c) => `${c}, `).join("")})`;
   let out = "";

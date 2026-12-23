@@ -1,6 +1,6 @@
 import { figuresIn, PACKAGES, type Package } from "./figure";
 
-/** Figures that are drawn on Galley's own canvas and saved as Typst code. */
+/** Figures that are drawn or set up by hand and saved as Typst code. */
 export interface NewFigure {
   pkg: Package;
   name: string;
@@ -50,9 +50,25 @@ export const NEW_FIGURES: NewFigure[] = [
 })
 `,
   },
+  {
+    pkg: "lilaq",
+    name: "Plot",
+    about: "Functions, measurements and bar charts, from numbers or a formula",
+    stem: "plot",
+    code: `#import "${at("lilaq")}" as lq
+
+#lq.diagram(
+  width: 10cm,
+  height: 6cm,
+  xlabel: $x$,
+  ylabel: $y$,
+  lq.plot(lq.linspace(-5, 5, num: 200), x => calc.sin(x), mark: none),
+)
+`,
+  },
 ];
 
-/** Whether there is a canvas for a package's figures. */
+/** Whether a package's figures can be edited by hand. */
 export const canDraw = (pkg: Package) => NEW_FIGURES.some((f) => f.pkg === pkg);
 export const drawnIn = (text: string) => figuresIn(text).filter((f) => canDraw(f.source.pkg));
 

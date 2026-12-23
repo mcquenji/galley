@@ -96,3 +96,29 @@ const DRAWINGS: Record<string, ReactNode> = {
   angle: <path d="M24 16H4L18 3M12 16c0-2-.7-4-2.300-5.300" />,
 };
 export const drawIcon = (id: string) => <Icon>{DRAWINGS[id]}</Icon>;
+
+const PLOTS: Record<string, ReactNode> = {
+  function: <path d="M3 10c3-10 7-10 11 0s8 10 11 0" />,
+  line: (
+    <>
+      <path d="M4 15l6-7 7 4 7-8" />
+      <path d="M4 15h.01M10 8h.01M17 12h.01M24 4h.01" strokeWidth="3.500" />
+    </>
+  ),
+  points: <path d="M5 15h.01M9 9h.01M13 13h.01M16 6h.01M20 10h.01M24 4h.01" strokeWidth="3.500" />,
+  bars: <path d="M5 9h4v8H5zM12 3h4v14h-4zM19 7h4v10h-4z" fill="currentColor" />,
+  stems: (
+    <>
+      <path d="M3 17h22M6 17V9M12 17V4M18 17v-6M23 17V7" />
+      <path d="M6 9h.01M12 4h.01M18 11h.01M23 7h.01" strokeWidth="3.500" />
+    </>
+  ),
+  area: (
+    <>
+      <path d="M4 17v-5l6-6 7 4 7-6v13z" fill="currentColor" fillOpacity="0.3" stroke="none" />
+      <path d="M4 12l6-6 7 4 7-6" />
+    </>
+  ),
+  code: <path d="M10 5l-5 5 5 5M18 5l5 5-5 5" />,
+};
+export const plotIcon = (id: string) => <Icon>{PLOTS[id]}</Icon>;

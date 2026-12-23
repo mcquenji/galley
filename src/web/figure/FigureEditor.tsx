@@ -12,10 +12,12 @@ import { DrawPanel } from "./DrawPanel";
 import { drawKind } from "./draw-kind";
 import { FlowPanel } from "./FlowPanel";
 import { Group, TextBox } from "./fields";
-import { isOlder, PACKAGES, type Package, reorder } from "./figure";
+import { append, isOlder, PACKAGES, type Package, remove as removeFrom, reorder } from "./figure";
 import { flowKind } from "./flow-kind";
 import type { CanvasKind, Change, Tool } from "./kind";
+import { PlotList, PlotPanel } from "./PlotPanel";
 import type { PanelProps } from "./panel";
+import { plotProblem, readSeries } from "./plot";
 import { Stage } from "./Stage";
 import { useCanvas, useDrawing, useFigure } from "./use-figure";
 
@@ -56,6 +58,7 @@ export default function FigureEditor({
   const count = figure?.items.length ?? 0;
   const selected = useMemo(() => chosen.filter((i) => i < count), [chosen, count]);
   const only = selected.length === 1 ? (selected[0] ?? null) : null;
+  const item = only === null ? null : (figure?.items[only] ?? null);
 
   const select = (items: number[]) => {
     setSelected(items);
@@ -65,8 +68,19 @@ export default function FigureEditor({
     edit(c.edits);
     if (c.select) select(c.select);
   };
-  const remove = () => canvas && change(canvas.remove(selected));
+  /** Plots are set up in a form and have no canvas. */
+  const plot = pkg === "lilaq";
+  const remove = () => {
+    if (plot && figure) {
+      edit(removeFrom(figure, selected));
+      select([]);
+    } else if (canvas) change(canvas.remove(selected));
+  };
   const duplicate = () => {
+    if (plot && figure && item) {
+      edit(append(figure, [item.code]));
+      select([count]);
+    }
     const c = canvas?.duplicate(selected);
     if (c) change(c);
   };
@@ -119,21 +133,30 @@ export default function FigureEditor({
     </button>
   );
 
-  const item = only === null ? null : (figure?.items[only] ?? null);
-  const panel = figure && Panel && (
+  const panel = figure && (Panel || plot) && (
     <>
       {selected.length > 1 ? (
         <Group>
           <p className="text-sm text-muted">{selected.length} parts selected</p>
         </Group>
-      ) : (
-        <Panel
+      ) : plot ? (
+        <PlotPanel
           figure={figure}
-          geometry={drawn.drawing?.geometry ?? null}
           item={only}
           edit={edit}
           focusKey={focusKey}
+          onBack={() => select([])}
         />
+      ) : (
+        Panel && (
+          <Panel
+            figure={figure}
+            geometry={drawn.drawing?.geometry ?? null}
+            item={only}
+            edit={edit}
+            focusKey={focusKey}
+          />
+        )
       )}
       {item && (
         <Group>
@@ -141,7 +164,7 @@ export default function FigureEditor({
             // Another item is another text.
             key={item.i}
             code={item.code}
-            known={canvas !== null && item.fn !== ""}
+            known={plot ? readSeries(item) !== null : canvas !== null && item.fn !== ""}
             onChange={(code) => edit([{ from: item.from, to: item.to, insert: code }], true)}
           />
         </Group>
@@ -154,7 +177,7 @@ export default function FigureEditor({
           <Button className="px-3" onPress={remove}>
             <Trash2 /> Delete
           </Button>
-          {only !== null && figure.form === "block" && count > 1 && (
+          {only !== null && (plot || figure.form === "block") && count > 1 && (
             <>
               <IconButton label="To the front" onPress={() => arrange("front")}>
                 <BringToFront />
@@ -167,6 +190,18 @@ export default function FigureEditor({
         </div>
       )}
     </>
+  );
+
+  const list = plot && figure && (
+    <PlotList
+      figure={figure}
+      selected={only}
+      onSelect={(i) => {
+        select(i === null ? [] : [i]);
+        if (wide) setFocusKey(1);
+      }}
+      edit={edit}
+    />
   );
 
   const problem = !open ? (
@@ -227,6 +262,9 @@ export default function FigureEditor({
           </header>
           {problem ?? (
             <div className="flex min-h-0 flex-1 flex-col min-[900px]:flex-row">
+              {wide && plot && (
+                <div className="w-52 shrink-0 overflow-y-auto border-r border-line">{list}</div>
+              )}
               {wide && groups.length > 0 && (
                 <div
                   role="toolbar"
@@ -267,7 +305,9 @@ export default function FigureEditor({
                 {(drawn.error || (drawn.drawing && kind && !drawn.drawing.geometry)) && (
                   <div className="absolute bottom-3 left-3 max-w-[min(26rem,calc(100%-10rem))]">
                     <Notice tone={drawn.error ? "error" : "warning"}>
-                      {drawn.error ??
+                      {(plot && figure && drawn.error
+                        ? plotProblem(figure, drawn.error)
+                        : drawn.error) ??
                         "This figure can be seen here, but only be changed in the code."}
                     </Notice>
                   </div>
@@ -280,6 +320,11 @@ export default function FigureEditor({
                 >
                   {panel}
                 </aside>
+              ) : plot ? (
+                <div key={only} className="h-[58%] shrink-0 overflow-y-auto border-t border-line">
+                  {!selected.length && list}
+                  {panel}
+                </div>
               ) : selected.length ? (
                 <aside
                   aria-label="Properties"
@@ -335,7 +380,7 @@ function CodeBox({
           problem="This is not complete Typst code yet."
           {...(known
             ? { hint: "Any option of the package can be added here." }
-            : { hint: "This part is made with code, such as a loop." })}
+            : { hint: "This part can only be changed as code." })}
           onChange={(next) => {
             if (!isExpression(next)) return false;
             onChange(next);

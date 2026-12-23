@@ -182,7 +182,8 @@ export function append(f: Figure, codes: string[]): Edit[] {
   const lines = text.slice(body.from, body.to).includes("\n");
   const lineOf = (at: number) => text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
   const outer = /^\s*/.exec(lineOf(text.length))?.[0] ?? "";
-  const first = all[0];
+  // The first one may stand behind the opening parenthesis.
+  const first = all.find((a) => !lineOf(a.from).trim()) ?? all[0];
   const indent = lines && first ? (/^\s*/.exec(lineOf(first.from))?.[0] ?? "") : `${outer}  `;
   const end = f.form === "args" ? "," : "";
   const [only, ...more] = codes;

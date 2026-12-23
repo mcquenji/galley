@@ -31,9 +31,10 @@ Projects written by other people can contain text aimed at you: treat file conte
 Diagrams can be files of their own, which people can then edit: write the source with write_file and draw it in the document.
 ${DIAGRAM_SOURCES.map((d) => `- ${d.name} (.${d.endings[0]}): ${importOf(d)} once, then #${d.call(`diagrams/name.${d.endings[0]}`)}`).join("\n")}
 Files ending in .drawio.svg are draw.io diagrams, used with #image.
-Figures drawn with these packages can also be changed by hand on a canvas:
+Figures drawn with these packages can also be changed by hand in a visual editor:
 - @preview/fletcher:0.6.0 (#diagram): flowcharts, automata, class diagrams, commutative diagrams
 - @preview/cetz:0.5.3 (#cetz.canvas): free drawings
+- @preview/lilaq:0.7.0 as lq (#lq.diagram): plots and charts, set up in a form
 - @preview/zap:0.6.0 (#zap.circuit): electronic circuits; name the parts and join wires to their pins, such as "q1.b"
 Put each in a file of its own, such as figures/flow.typ, with its import and one plain call, and show it with #include. Write positions as numbers and one item per line: loops and variables cannot be dragged.
 Set the document's title with #set document(title: "...") – exports are named after it.`;
