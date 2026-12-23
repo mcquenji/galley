@@ -28,8 +28,10 @@ import {
   UserPlus,
 } from "lucide-react";
 import {
+  lazy,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -38,7 +40,7 @@ import {
 } from "react";
 import { Button as AriaButton, MenuSection, MenuTrigger, Separator } from "react-aria-components";
 import type { UndoManager } from "yjs";
-import { type DiagramSource, diagramSource, importOf } from "../../shared/diagrams";
+import { diagramSource, importOf } from "../../shared/diagrams";
 import {
   baseName,
   cleanPath,
@@ -53,10 +55,11 @@ import type { Diagnostic } from "../../shared/protocol";
 import { CodeEditor, insertText, offsetAt, prefixLines, wrap } from "../editor/CodeEditor";
 import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
 import { type FileActions, FileTree, join } from "../editor/FileTree";
-import { insertDiagram, NewDiagram } from "../editor/NewDiagram";
+import { insertDiagram, NewDiagram, type NewKind } from "../editor/NewDiagram";
 import { Outline } from "../editor/Outline";
 import { PreviewPane } from "../editor/PreviewPane";
 import { ShareDialog } from "../editor/ShareDialog";
+import { drawnIn, onlyFigure } from "../figure/new";
 import { api, download, messageOf, settingsQuery } from "../lib/api";
 import { type Peer, Session, type SessionState, useSession } from "../lib/session";
 import { setTheme, stored, type Theme, useMedia, useTheme } from "../lib/theme";
@@ -76,6 +79,8 @@ import {
 import { SettingsSection } from "../ui/settings";
 
 type Pane = "files" | "write" | "preview";
+
+const FigureEditor = lazy(() => import("../figure/FigureEditor"));
 
 export function EditorPage() {
   const { id } = useParams({ from: "/app/p/$id" });
@@ -107,6 +112,8 @@ function Editor({ session }: { session: Session }) {
   const [renaming, setRenaming] = useState(false);
   const [diagram, setDiagram] = useState<string | null>(null);
   const [picking, setPicking] = useState<{ folder: string; insert: boolean } | null>(null);
+  /** The figure on the canvas: its file, and where its code begins. */
+  const [figure, setFigure] = useState<{ file: string; at: number } | null>(null);
   /** The file from which the user went to edit a diagram. */
   const [back, setBack] = useState<string | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -264,8 +271,25 @@ function Editor({ session }: { session: Session }) {
     };
     input.click();
   };
-  const newDiagram = async (kind: DiagramSource | null, folder: string, insert: boolean) => {
+  const newDiagram = async (kind: NewKind, folder: string, insert: boolean) => {
     setPicking(null);
+    if (kind && "pkg" in kind) {
+      const path = freeName(files, join(insert ? "figures" : folder, `${kind.stem}.typ`));
+      try {
+        const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
+          path,
+          text: kind.code,
+        });
+        // It arrives through the room a moment later.
+        for (let i = 0; i < 100 && !session.text(r.id); i++)
+          await new Promise((done) => setTimeout(done, 50));
+        if (insert && view.current) insertDiagram(view.current, kind, relative(path));
+        setFigure({ file: r.id, at: drawnIn(kind.code)[0]?.from ?? 0 });
+      } catch (e) {
+        toast(messageOf(e), "error");
+      }
+      return;
+    }
     const path = freeName(files, join(folder, `diagram.${kind?.endings[0] ?? "drawio.svg"}`));
     try {
       if (kind) {
@@ -291,16 +315,31 @@ function Editor({ session }: { session: Session }) {
     setBack(file?.id ?? null);
     open(fileId);
   };
-  const openDiagram = (written: string) => {
+  /** The file that a path in the open file means. */
+  const fileAt = (written: string) => {
     const path = cleanPath(
       written.startsWith("/")
         ? written
         : new URL(written, `http://x/${file ? encodeURI(file.path) : ""}`).pathname,
     );
-    const found = files.find((f) => f.path === (path && decodeURIComponent(path)));
+    return files.find((f) => f.path === (path && decodeURIComponent(path)));
+  };
+  const openDiagram = (written: string) => {
+    const found = fileAt(written);
     if (found && diagramSource(found.path)) openSource(found.id);
     else if (found) setDiagram(found.path);
     else toast(`There is no diagram at "${written}".`, "error");
+  };
+  const figureIn = (written: string) => {
+    const f = fileAt(written);
+    const at = f ? onlyFigure(session.text(f.id)?.toString() ?? "") : null;
+    return f && at !== null ? { file: f.id, at } : null;
+  };
+  const openFigure = (where: number | string) => {
+    if (typeof where === "string") return setFigure(figureIn(where));
+    const text = (file && session.text(file.id)?.toString()) ?? "";
+    const found = drawnIn(text).find((f) => f.from <= where && where <= f.to);
+    if (file && found) setFigure({ file: file.id, at: found.from });
   };
   const actions: FileActions = {
     open: (fileId) => open(fileId),
@@ -347,6 +386,11 @@ function Editor({ session }: { session: Session }) {
       .writeText(`${importOf(written)}\n#${written.call(`/${file.path}`)}\n`)
       .then(() => toast("Copied. Paste it where the diagram belongs."))
       .catch(() => toast("The browser did not allow copying.", "error"));
+  };
+  const figureFile = figure && files.find((f) => f.id === figure.file);
+  const closeFigure = () => {
+    void left(figure?.file);
+    setFigure(null);
   };
   const diagramFile = diagram ? files.find((f) => f.path === diagram) : undefined;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
@@ -465,6 +509,8 @@ function Editor({ session }: { session: Session }) {
             onDefinition={definition}
             onFiles={insertFiles}
             onDiagram={openDiagram}
+            holdsFigure={(path) => figureIn(path) !== null}
+            onFigure={openFigure}
           />
         ) : (
           <BlobView
@@ -609,6 +655,21 @@ function Editor({ session }: { session: Session }) {
           onPick={(kind) => void newDiagram(kind, picking.folder, picking.insert)}
           onClose={() => setPicking(null)}
         />
+      )}
+      {figure && figureFile && !readOnly && (
+        <Suspense>
+          <FigureEditor
+            key={`${figure.file} ${figure.at}`}
+            session={session}
+            file={figureFile}
+            at={figure.at}
+            onClose={closeFigure}
+            onSource={() => {
+              closeFigure();
+              open(figure.file, () => figure.at);
+            }}
+          />
+        </Suspense>
       )}
       {diagram && diagramFile && !readOnly && (
         <DiagramEditor

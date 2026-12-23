@@ -119,6 +119,8 @@ export interface Requests {
   format: { params: { fileId: string }; result: { base: string; text: string } | null };
   /** Scrolls this user's preview to the cursor. */
   reveal: { params: { fileId: string; pos: string }; result: null };
+  /** Draws a piece of Typst code as if it stood in a file in `folder`. One at a time. */
+  draw: { params: { folder: string; source: string }; result: { svg: string } | { error: string } };
   /** Answered once all changes sent before it are part of the project. */
   sync: { params: null; result: null };
 }

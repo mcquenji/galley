@@ -8,6 +8,7 @@ A self-hosted editor for [Typst](https://typst.app) documents: write together, s
 - Several people in one document, with cursors. Share with people or by link, to edit or to view.
 - Projects with folders and files; a library with folders. Import and export as ZIP.
 - Start from the built-in templates, any [Typst Universe](https://typst.app/universe) template, or your own, which can be offered to everyone.
+- A canvas for figures: flowcharts, state machines, class diagrams and commutative diagrams are drawn by hand and stay plain Typst code ([fletcher](https://typst.app/universe/package/fletcher)). It opens from code that is already there, too.
 - Diagrams in [draw.io](https://www.drawio.com), saved as `*.drawio.svg` in the project and used like any picture. Or written as text in Mermaid, Graphviz, D2 or WaveDrom: a file of its own that people and agents can edit, drawn by a package from Typst Universe.
 - Renaming or moving a file updates the paths to it in the source.
 - The source can be tidied up on Ctrl+S and when leaving a file. Everyone chooses for themselves.

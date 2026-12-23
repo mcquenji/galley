@@ -5,10 +5,16 @@ import {
   completionKeymap,
 } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
+import {
+  bracketMatching,
+  foldKeymap,
+  indentOnInput,
+  indentUnit,
+  syntaxTree,
+} from "@codemirror/language";
 import { type Diagnostic as CmDiagnostic, lintKeymap, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { EditorSelection, EditorState, Prec, type Text } from "@codemirror/state";
+import { EditorSelection, EditorState, Prec, type Range, type Text } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -30,6 +36,8 @@ import * as Y from "yjs";
 import { diagramSource } from "../../shared/diagrams";
 import { extension, type FileEntry, isDiagramPath } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
+import { findFigures, mentionsPackage } from "../figure/figure";
+import { canDraw } from "../figure/new";
 import type { Session } from "../lib/session";
 import { languageServer, typstSyntax } from "./language";
 
@@ -48,6 +56,10 @@ export interface CodeEditorProps {
   /** Uploads files and returns the source that shows them. */
   onFiles: (files: File[]) => Promise<string | null>;
   onDiagram: (path: string) => void;
+  /** Whether an included file holds a figure that can be drawn. */
+  holdsFigure: (path: string) => boolean;
+  /** Opens a figure: the one at a place in this file, or the one in another file. */
+  onFigure: (where: number | string) => void;
 }
 
 /** Where the user was in each file, while the project is open. */
@@ -118,7 +130,13 @@ export function CodeEditor(props: CodeEditorProps) {
             indentWithTab,
           ]),
           typst ? [typstSyntax(), languageServer(session, file.id)] : [],
-          diagramButtons((path) => live.current.onDiagram(path)),
+          readOnly
+            ? []
+            : diagramButtons({
+                diagram: (path) => live.current.onDiagram(path),
+                figure: (where) => live.current.onFigure(where),
+                holdsFigure: (path) => live.current.holdsFigure(path),
+              }),
           yCollab(text, session.awareness, { undoManager: session.undoManager(file.id) ?? false }),
           EditorView.domEventHandlers({
             mousedown(e, view) {
@@ -283,42 +301,60 @@ export function insertText(view: EditorView, text: string, cursor = text.length)
 
 // ── "Edit" next to every diagram ─────────────────────────────────────────
 
-class DiagramButton extends WidgetType {
+interface Openers {
+  diagram: (path: string) => void;
+  figure: (where: number | string) => void;
+  holdsFigure: (path: string) => boolean;
+}
+
+class EditButton extends WidgetType {
   constructor(
-    readonly path: string,
-    readonly open: (path: string) => void,
+    readonly label: string,
+    /** Null for a figure that is written right here. */
+    readonly path: string | null,
+    readonly open: (at: number) => void,
   ) {
     super();
   }
-  override eq(o: DiagramButton) {
-    return o.path === this.path;
+  override eq(o: EditButton) {
+    return o.path === this.path && o.label === this.label;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "cm-diagram-button";
-    b.textContent = "Edit diagram";
-    b.onclick = () => this.open(this.path);
+    b.textContent = this.label;
+    b.onclick = () => this.open(view.posAtDOM(b));
     return b;
   }
   override ignoreEvent() {
     return true;
   }
 }
-function diagramButtons(open: (path: string) => void) {
+function diagramButtons(on: Openers) {
   const find = (view: EditorView) => {
-    const marks = [];
+    const { state } = view;
+    const marks: Range<Decoration>[] = [];
+    const add = (at: number, button: EditButton) =>
+      marks.push(Decoration.widget({ widget: button, side: 1 }).range(at));
     for (const { from, to } of view.visibleRanges)
-      for (const m of view.state.sliceDoc(from, to).matchAll(/"([^"\n]+\.[^"\n]+)"/g)) {
-        const path = m[1] ?? "";
-        if (!isDiagramPath(path) && !diagramSource(path)) continue;
-        marks.push(
-          Decoration.widget({ widget: new DiagramButton(path, open), side: 1 }).range(
-            from + m.index + m[0].length,
-          ),
-        );
+      for (const m of state.sliceDoc(from, to).matchAll(/(\binclude\s*)?"([^"\n]+\.[^"\n]+)"/g)) {
+        const path = m[2] ?? "";
+        const at = from + m.index + m[0].length;
+        if (isDiagramPath(path) || diagramSource(path))
+          add(at, new EditButton("Edit diagram", path, () => on.diagram(path)));
+        else if (m[1] && on.holdsFigure(path))
+          add(at, new EditButton("Edit figure", path, () => on.figure(path)));
       }
-    return Decoration.set(marks);
+    if (mentionsPackage(state.doc.toString()))
+      for (const f of findFigures(syntaxTree(state), (n) => state.sliceDoc(n.from, n.to)))
+        if (canDraw(f.source.pkg))
+          add(
+            // Behind the call's first line, so it does not push the arguments around.
+            Math.min(f.to, state.doc.lineAt(f.from).to),
+            new EditButton("Edit figure", null, (at) => on.figure(at)),
+          );
+    return Decoration.set(marks, true);
   };
   return ViewPlugin.fromClass(
     class {
@@ -327,7 +363,8 @@ function diagramButtons(open: (path: string) => void) {
         this.decorations = find(view);
       }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.viewportChanged) this.decorations = find(u.view);
+        if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state))
+          this.decorations = find(u.view);
       }
     },
     { decorations: (p) => p.decorations },

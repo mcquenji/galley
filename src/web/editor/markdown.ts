@@ -18,7 +18,8 @@ export function renderMarkdown(source: string): HTMLElement {
       root.append(p);
     }
     const code = parts[i + 2];
-    if (code !== undefined) {
+    // Not every package's documentation can be read, and the reader cannot do anything about it.
+    if (code !== undefined && !code.startsWith("failed to parse docs")) {
       const pre = document.createElement("pre");
       pre.textContent = code.trimEnd();
       root.append(pre);

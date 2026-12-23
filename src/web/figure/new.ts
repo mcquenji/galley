@@ -1,0 +1,43 @@
+import { figuresIn, PACKAGES, type Package } from "./figure";
+
+/** Figures that are drawn on Galley's own canvas and saved as Typst code. */
+export interface NewFigure {
+  pkg: Package;
+  name: string;
+  about: string;
+  /** Name for the file. */
+  stem: string;
+  code: string;
+}
+const at = (pkg: Package) => `@preview/${pkg}:${PACKAGES[pkg].version}`;
+
+export const NEW_FIGURES: NewFigure[] = [
+  {
+    pkg: "fletcher",
+    name: "Boxes and arrows",
+    about: "Flowcharts, state machines, class diagrams, formulas",
+    stem: "flow",
+    code: `#import "${at("fletcher")}": diagram, node, edge
+
+#diagram(
+  node-stroke: 0.8pt,
+  spacing: (3em, 2.5em),
+  node((0, 0), [Start], shape: "pill", name: <n1>),
+)
+`,
+  },
+];
+
+/** Whether there is a canvas for a package's figures. */
+export const canDraw = (pkg: Package) => NEW_FIGURES.some((f) => f.pkg === pkg);
+export const drawnIn = (text: string) => figuresIn(text).filter((f) => canDraw(f.source.pkg));
+
+/** Where the figure is in a file that holds nothing else. */
+export function onlyFigure(text: string) {
+  const [first, more] = drawnIn(text);
+  if (!first || more) return null;
+  const rest = `${text.slice(0, first.from)}${text.slice(first.to)}`
+    .replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "")
+    .replace(/^\s*#(?:import|set|show|let)\b.*$/gm, "");
+  return /^[\s#]*$/.test(rest) ? first.from : null;
+}

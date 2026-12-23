@@ -304,6 +304,34 @@ describe("language server", () => {
     a.ws.close();
   });
 
+  test("draws code with the project's files, and leaves nothing behind", async () => {
+    const id = await create({ "main.typ": DOC, "parts/size.typ": "#let size = 40pt" });
+    const a = await openEditor(s, ada.cookie, id);
+    const draw = (source: string, folder = "parts") =>
+      a.request("draw", { folder, source }).then((r) => r.result ?? r.error);
+    const page = "#set page(width: auto, height: auto, margin: 0pt)\n";
+    expect(await draw(`#import "size.typ": size\n${page}#square(size: size)`)).toEqual({
+      svg: expect.stringMatching(/^<svg[^>]* width="40pt"/),
+    });
+    expect(await draw(`${page}#nope`)).toEqual({
+      error: expect.stringContaining("unknown variable: nope"),
+    });
+    expect(await draw(page, "../other")).toBe("not a folder");
+    expect(await Promise.all([draw(page), draw(page)])).toContain("one drawing at a time");
+    const { files } = await ada.json<{ files: unknown[] }>("GET", `/projects/${id}`);
+    expect(JSON.stringify(files ?? [])).not.toContain("galley-");
+
+    const { token } = await ada.json<{ token: string }>("PUT", `/projects/${id}/link`, {
+      role: "viewer",
+      on: true,
+    });
+    await bob.json("POST", "/join", { token });
+    const viewer = await openEditor(s, bob.cookie, id);
+    expect((await viewer.request("draw", { folder: "", source: "x" })).error).toBeTruthy();
+    a.ws.close();
+    viewer.ws.close();
+  });
+
   test("formatting returns the new text", async () => {
     const id = await create({ "main.typ": "#let  a=1\n" });
     const a = await openEditor(s, ada.cookie, id);

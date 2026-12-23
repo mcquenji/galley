@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import * as decoding from "lib0/decoding";
@@ -8,6 +9,7 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import {
+  cleanPath,
   extension,
   type FileEntry,
   filesMap,
@@ -30,7 +32,7 @@ import type { Db } from "../db/index.js";
 import { blob, project } from "../db/schema/index.js";
 import { UserError } from "../errors.js";
 import type { Logger } from "../logger.js";
-import type { TypstCli } from "../typst/cli.js";
+import { CompileError, type TypstCli } from "../typst/cli.js";
 import { toCompletions } from "./completions.js";
 import { Guard } from "./guard.js";
 import {
@@ -61,6 +63,8 @@ export interface Connection {
   ended?: boolean;
   /** A viewer sent changes, which were not accepted. */
   ignored?: boolean;
+  /** Something is being drawn for it. */
+  drawing?: boolean;
 }
 
 /** Marks changes made by the server on someone's behalf. */
@@ -77,6 +81,8 @@ const THUMBNAIL_AFTER_MS = 8_000;
 const MAX_LSP_RESTARTS = 4;
 /** A cursor and a name need far less. */
 const MAX_AWARENESS = 8 * 1024;
+const MAX_DRAW_SOURCE = 512 * 1024;
+const MAX_DRAWING = 12 * 1024 * 1024;
 
 /** One open project: the live document, everyone in it, and its language server. */
 export class Room {
@@ -484,6 +490,7 @@ export class Room {
       if (conn.ignored) throw new Error("you can only view this project");
       return null;
     }
+    if (name === "draw") return this.draw(conn, params as Requests["draw"]["params"]);
     const lsp = this.lsp;
     if (!lsp) return null;
     await lsp.ready;
@@ -558,6 +565,37 @@ export class Room {
       await lsp.scrollPreview(c.file.path, c.position);
     }
     return null;
+  }
+
+  /** Draws code that is not part of the project, but can use its files. */
+  private async draw(
+    conn: Connection,
+    { folder, source }: Requests["draw"]["params"],
+  ): Promise<Requests["draw"]["result"]> {
+    if (conn.role === "viewer") throw new Error("you can only view this project");
+    if (conn.drawing) throw new Error("one drawing at a time");
+    if (typeof source !== "string" || source.length > MAX_DRAW_SOURCE)
+      throw new Error("too much code");
+    const dir = folder === "" ? "" : cleanPath(folder);
+    if (dir === null) throw new Error("not a folder");
+    const main = path.posix.join(dir, `.galley-${randomUUID()}.typ`);
+    const file = path.join(this.workdir.root, main);
+    conn.drawing = true;
+    try {
+      const { main: _, ...target } = await this.compileTarget();
+      await writeFile(file, source, { flag: "wx" });
+      const { files } = await this.deps.typst.compile("svg", { ...target, main, pages: "1" });
+      const svg = files[0];
+      if (!svg) return { error: "Typst drew nothing." };
+      if (svg.length > MAX_DRAWING) return { error: "This figure is too large to edit here." };
+      return { svg: svg.toString("utf8") };
+    } catch (e) {
+      if (e instanceof CompileError) return { error: e.message };
+      throw e;
+    } finally {
+      conn.drawing = false;
+      await rm(file, { force: true });
+    }
   }
 
   // ── People ─────────────────────────────────────────────────────────────
