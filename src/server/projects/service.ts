@@ -616,6 +616,23 @@ export class Projects {
     return { id, path };
   }
 
+  /** Adds the files of an archive to a folder. Files with the same path are replaced. */
+  async unpack(room: Room, by: Actor, folder: string, files: Map<string, Content>) {
+    const enc = new TextEncoder();
+    let count = 0;
+    for (const [p, c] of files) {
+      const path = `${folder}${p}`.replace(/^\/+/, "");
+      if (c.kind === "folder") {
+        if (!listFiles(room.doc).some((f) => f.path === path || f.path.startsWith(`${path}/`)))
+          this.createEntry(room, by, path, null);
+      } else if (c.kind !== "ref") {
+        await this.upload(room, by, path, c.kind === "text" ? enc.encode(c.text) : c.data);
+        count++;
+      }
+    }
+    return count;
+  }
+
   /** Renames or moves a file, or a folder with everything in it. */
   move(room: Room, by: Actor, from: string, to: string) {
     const list = listFiles(room.doc);

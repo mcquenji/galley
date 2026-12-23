@@ -20,6 +20,7 @@ export interface McpContext
 }
 
 export const DOWNLOAD_TICKET_MS = 15 * 60_000;
+export const UPLOAD_TICKET_MS = 15 * 60_000;
 
 const INSTRUCTIONS = `Galley is a collaborative editor for Typst documents. A project has a file tree with one main .typ file, which is compiled to PDF.
 Typical work: list_projects, list_files, read_file, then edit_file (preferred for changes) or write_file, then compile to check for errors, and render_page to look at the result.
@@ -465,20 +466,34 @@ export function buildMcpServer(ctx: McpContext) {
   tool(
     "upload_file",
     {
-      title: "Upload a binary file",
+      title: "Upload files",
       description:
-        "Adds or replaces an image, font or other binary file, given as base64. Up to 5 MB.",
+        "Adds or replaces an image, font or other file, given as base64 (up to 5 MB). Without base64, returns a link that takes the file itself, for apps that can run commands: curl -T <file> <link>. The link works for 15 minutes without signing in, for files up to 25 MB. If path ends in a slash, the link takes a ZIP and unpacks it into that folder; / is the whole project.",
       scope: "projects:write",
       destructive: true,
-      input: z.object({ project, path, base64: z.string().max(7_000_000) }),
+      input: z.object({
+        project,
+        path,
+        base64: z.string().max(7_000_000).optional().describe("Leave out to get an upload link."),
+      }),
     },
-    ({ project: id, path: p, base64 }) =>
-      writing(id, async (room) => {
+    async ({ project: id, path: p, base64 }) => {
+      if (!base64) {
+        await projects.need(me, id, "editor");
+        const ticket = ctx.tickets.issue(
+          "upload",
+          { project: id, user: me, app: ctx.actor.label, path: p },
+          UPLOAD_TICKET_MS,
+        );
+        return text(new URL(`/upload/${ticket}`, ctx.baseURL).toString());
+      }
+      return writing(id, async (room) => {
         const data = new Uint8Array(Buffer.from(base64, "base64"));
-        if (!data.length) return fail("base64 is empty or not valid.");
+        if (!data.length) return fail("base64 is not valid.");
         const r = await projects.upload(room, ctx.actor, p, data);
         return text(`Saved ${r.path} (${Math.ceil(data.length / 1024)} KB).`);
-      }),
+      });
+    },
   );
 
   tool(

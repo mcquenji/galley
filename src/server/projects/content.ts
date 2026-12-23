@@ -95,8 +95,8 @@ export function checkFiles(files: Iterable<[string, Uint8Array]>): Map<string, C
   return out;
 }
 
-/** Unpacks an archive. A single folder around everything is removed. */
-export async function readZip(data: Uint8Array): Promise<Map<string, Content>> {
+/** Unpacks an archive. A single folder around everything is removed, unless `asIs`. */
+export async function readZip(data: Uint8Array, asIs = false): Promise<Map<string, Content>> {
   const entries = await unzipLimited(data, {
     entries: MAX_FILES * 2,
     file: MAX_FILE,
@@ -111,7 +111,7 @@ export async function readZip(data: Uint8Array): Promise<Map<string, Content>> {
   });
   let list = entries.filter(([p]) => !p.startsWith("__MACOSX/"));
   const first = list[0]?.[0].split("/")[0];
-  if (first && list.every(([p]) => p.startsWith(`${first}/`)))
+  if (!asIs && first && list.every(([p]) => p.startsWith(`${first}/`)))
     list = list
       .map(([p, d]): [string, Uint8Array] => [p.slice(first.length + 1), d])
       .filter(([p]) => p);

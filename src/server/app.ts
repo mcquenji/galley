@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { createApi, type Deps } from "./api.js";
 import { UserError } from "./errors.js";
 import { mountMcp } from "./mcp/route.js";
+import { readZip } from "./projects/content.js";
 import type { Format } from "./projects/exports.js";
 import { contentDisposition } from "./typst/cli.js";
 
@@ -18,6 +20,8 @@ export interface AppOptions {
   drawioDir: string;
   ready: () => Promise<boolean>;
 }
+
+const MAX_UPLOAD = 100 * 1024 * 1024;
 
 const CSP = [
   "default-src 'self'",
@@ -88,6 +92,38 @@ export function createApp({ deps, publicDir, drawioDir, ready }: AppOptions) {
       "Cache-Control": "no-store",
     });
   });
+
+  app.put(
+    "/upload/:ticket",
+    bodyLimit({
+      maxSize: MAX_UPLOAD,
+      onError: () => {
+        throw new UserError(413, "Uploads can be up to 100 MB, and single files up to 25 MB.");
+      },
+    }),
+    async (c) => {
+      const t = deps.tickets.read("upload", c.req.param("ticket"));
+      if (!t?.project || !t.user || !t.app || !t.path)
+        throw new UserError(403, "This upload link has expired.");
+      const allowed = await deps.access.check(t.user);
+      if (!allowed.ok) throw new UserError(403, "This upload link no longer works.");
+      await deps.projects.need(t.user, t.project, "editor");
+      const data = new Uint8Array(await c.req.arrayBuffer());
+      if (!data.length) throw new UserError(422, "The file is empty.");
+      const by = { userId: t.user, label: t.app };
+      const target = t.path;
+      const files = target.endsWith("/") ? await readZip(data, true) : null;
+      return deps.rooms.use(t.project, async (room) => {
+        await deps.versions.beforeAgent(room, by.label);
+        if (!files) {
+          const r = await deps.projects.upload(room, by, target, data);
+          return c.text(`Saved ${r.path}.\n`);
+        }
+        const count = await deps.projects.unpack(room, by, target, files);
+        return c.text(`Saved ${count} ${count === 1 ? "file" : "files"}.\n`);
+      });
+    },
+  );
 
   app.use("/drawio/*", cors({ origin: "*" }), async (c, next) => {
     await next();

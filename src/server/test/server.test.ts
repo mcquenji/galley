@@ -505,6 +505,48 @@ describe("agents", () => {
     expect(after.status).toBe(401);
     a.ws.close();
   });
+  test("upload files and archives through a link", async () => {
+    const id = await create({ "main.typ": "alt", "kapitel/a.typ": "a" });
+    const agent = await connectAgent(s, ada.cookie, "projects:read projects:write offline_access");
+    const put = async (path: string, body: Uint8Array) => {
+      const link = await agent.call("upload_file", { project: id, path });
+      const r = await fetch(link.text, { method: "PUT", body: new Uint8Array(body) });
+      return { status: r.status, text: await r.text(), link: link.text };
+    };
+    const read = async (path: string) =>
+      (await agent.call("read_file", { project: id, path })).text.replace(/^1\t/, "");
+
+    expect(await put("main.typ", strToU8("neu"))).toMatchObject({ status: 200 });
+    expect(await read("main.typ")).toBe("neu");
+    expect((await agent.call("list_versions", { project: id })).text).toContain("Before changes");
+
+    // The only folder in an archive stays, unlike when a whole project is imported.
+    const zip = zipSync({ "assets/x.svg": strToU8("<svg/>"), "assets/y.png": strToU8("png") });
+    expect((await put("/", zip)).text).toBe("Saved 2 files.\n");
+    await put("kapitel/", zipSync({ "a.typ": strToU8("A"), "b.typ": strToU8("b") }));
+    expect(await read("kapitel/a.typ")).toBe("A");
+    const files = (await agent.call("list_files", { project: id })).text;
+    for (const p of ["assets/x.svg", "assets/y.png", "kapitel/b.typ"]) expect(files).toContain(p);
+
+    const bad = await put("/", zipSync({ "../raus.typ": strToU8("x") }));
+    expect(bad.status).toBe(422);
+    expect((await put("/", strToU8("no zip"))).status).toBe(422);
+    expect((await fetch(`${bad.link}x`, { method: "PUT", body: "x" })).status).toBe(403);
+    // A download link is no upload link.
+    const download = (await agent.call("export_project", { project: id })).text;
+    const swapped = download.replace("/download/", "/upload/");
+    expect((await fetch(swapped, { method: "PUT", body: "x" })).status).toBe(403);
+    const theirs = await bob.json<{ id: string }>("POST", "/projects", {
+      name: "B",
+      source: { from: "blank" },
+    });
+    expect(await agent.call("upload_file", { project: theirs.id, path: "/" })).toMatchObject({
+      error: true,
+    });
+
+    const reader = await connectAgent(s, ada.cookie, "projects:read offline_access");
+    expect((await reader.call("upload_file", { project: id, path: "/" })).error).toBe(true);
+  });
   test("cannot write with read access only", async () => {
     const id = await create({ "main.typ": "x" });
     const agent = await connectAgent(s, ada.cookie, "projects:read offline_access");
