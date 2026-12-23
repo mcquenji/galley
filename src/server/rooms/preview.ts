@@ -14,6 +14,7 @@ html, body { background: var(--table, #dfe7ea) !important; margin: 0; overscroll
 #typst-container-main { scrollbar-width: thin; scrollbar-color: var(--thumb, #9fb2b9) transparent; touch-action: pan-x pan-y; }
 #typst-top-toolbar, #typst-help-panel { display: none !important; }
 html.dim #typst-app .typst-doc { filter: invert(0.9) hue-rotate(180deg); }
+#galley-aim { position: fixed; z-index: 9; pointer-events: none; border-radius: 3px; background: #00a0c633; box-shadow: 0 0 0 3px #00a0c633; }
 .typst-jump-ripple { border-color: #00a0c6 !important; }
 `;
 const SCRIPT = `
@@ -31,12 +32,40 @@ const SCRIPT = `
     const m = e.data || {};
     if (m.type === "zoom") zoom(m.dir);
     if (m.type === "fit") fit();
+    if (m.type === "aim") mark(m.y === undefined ? null : nearest(m.x, m.y));
+    if (m.type === "find") {
+      // Tinymist answers a click with the place in the source.
+      const e = nearest(m.x, m.y), b = e?.getBoundingClientRect();
+      e?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window,
+        clientX: b.x + Math.min(4, b.width / 2), clientY: b.y + b.height / 2 }));
+    }
     if (m.type === "theme") {
       root.style.setProperty("--table", m.table);
       root.style.setProperty("--thumb", m.thumb);
       root.classList.toggle("dim", !!m.dim);
     }
   });
+  // The line or picture that something dropped here would follow.
+  const nearest = (x, y) => {
+    const far = (b) => 3 * Math.max(b.top - y, y - b.bottom, 0) + Math.max(b.left - x, x - b.right, 0);
+    const pick = (list) => {
+      let best = null, least = Infinity;
+      for (const [e, b] of list) if (far(b) < least) { best = e; least = far(b); }
+      return best;
+    };
+    const boxes = (e, what) => [...e.querySelectorAll(what)].map((c) => [c, c.getBoundingClientRect()]).filter(([, b]) => b.width && b.height);
+    const page = pick(boxes(document, "#typst-app .typst-page"));
+    if (!page) return null;
+    const all = boxes(page, ".typst-text, .typst-image");
+    return pick(all.filter(([, b]) => b.top <= y)) ?? pick(all);
+  };
+  const mark = (e) => {
+    let m = document.getElementById("galley-aim");
+    if (!e) return m?.remove();
+    if (!m) { m = document.createElement("div"); m.id = "galley-aim"; document.body.append(m); }
+    const b = e.getBoundingClientRect();
+    m.style.cssText = "left:" + b.x + "px;top:" + b.y + "px;width:" + b.width + "px;height:" + b.height + "px";
+  };
   // Where there is room, the table shows around the page.
   const fit = () => {
     for (let i = 0; i < 40 && Math.abs(scale() - 1) > 0.02; i++) zoom(scale() > 1 ? -1 : 1);

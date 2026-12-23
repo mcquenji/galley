@@ -10,6 +10,7 @@ import {
   Plus,
   Shapes,
   Star,
+  TextCursorInput,
   Trash2,
   Type,
   Upload,
@@ -28,11 +29,15 @@ import {
 } from "../../shared/doc";
 import type { Peer } from "../lib/session";
 import { Avatar, Button, cx, Field, IconButton, Item, MenuList, Sheet } from "../ui/controls";
+import { dragged } from "./dragged";
+import { canInsert } from "./insert";
 
 export interface FileActions {
   open: (id: string) => void;
   create: (path: string, folder: boolean) => Promise<void>;
   diagram: (folder: string) => void;
+  /** Puts a file at the cursor. Null while no Typst file is open. */
+  insert: ((f: FileEntry) => void) | null;
   upload: (folder: string, files: File[]) => Promise<void>;
   move: (from: string, to: string) => Promise<void>;
   remove: (path: string) => Promise<void>;
@@ -132,6 +137,7 @@ export function FileTree({
             if (!e.dataTransfer.types.some((t) => t === DRAG_TYPE || t === "Files")) return;
             e.preventDefault();
             e.stopPropagation();
+            e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG_TYPE) ? "move" : "copy";
             e.currentTarget.setAttribute("data-over", "");
           },
           onDragLeave: (e: DragEvent) => e.currentTarget.removeAttribute("data-over"),
@@ -177,7 +183,11 @@ export function FileTree({
           <button
             type="button"
             draggable={!readOnly}
-            onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, n.path)}
+            onDragStart={(e) => {
+              e.dataTransfer.setData(DRAG_TYPE, n.path);
+              e.dataTransfer.effectAllowed = "copyMove";
+              if (n.file && canInsert(n.path)) dragged.start(n.path);
+            }}
             onClick={() => (n.file ? actions.open(n.file.id) : toggle(n.path))}
             {...(n.file ? {} : { "aria-expanded": isOpen })}
             {...(n.file && n.file.id === current ? { "aria-current": "true" as const } : {})}
@@ -202,6 +212,14 @@ export function FileTree({
             </IconButton>
             <MenuList label="Options">
               {!n.file && !readOnly ? addMenu(n.path) : null}
+              {n.file && actions.insert && canInsert(n.path) && n.file.id !== current ? (
+                <Item
+                  icon={<TextCursorInput />}
+                  onAction={() => n.file && actions.insert?.(n.file)}
+                >
+                  Insert at the cursor
+                </Item>
+              ) : null}
               {n.file && extension(n.path) === "typ" && n.file.id !== main?.id && !readOnly ? (
                 <Item icon={<Star />} onAction={() => void actions.setMain(n.path)}>
                   Use as main file

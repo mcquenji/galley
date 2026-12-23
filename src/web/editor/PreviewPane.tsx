@@ -1,9 +1,10 @@
 import { Contrast, LocateFixed, Minus, Plus, RotateCw, StretchHorizontal } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, messageOf } from "../lib/api";
 import type { SessionState } from "../lib/session";
 import { stored, useDark } from "../lib/theme";
-import { Button, IconButton, Register, toast } from "../ui/controls";
+import { Button, cx, IconButton, Register, toast } from "../ui/controls";
+import { useDragged } from "./dragged";
 
 const dimStore = stored<"on" | "off">("dim-pages", "off");
 
@@ -11,11 +12,14 @@ export function PreviewPane({
   id,
   state,
   onReveal,
+  onDropFile,
   switcher,
 }: {
   id: string;
   state: SessionState;
   onReveal: () => void;
+  /** A file was dropped on a page. `find` makes the page tell which source is there. */
+  onDropFile: ((path: string, find: () => void) => void) | null;
   /** Leads to other things that can be shown here. */
   switcher?: ReactNode;
 }) {
@@ -56,6 +60,17 @@ export function PreviewPane({
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: these are what the message depends on
   useEffect(() => sendTheme.current(), [dark, dim]);
+
+  const path = useDragged();
+  const [over, setOver] = useState(false);
+  const aim = (e: DragEvent, type: "aim" | "find") => {
+    const box = e.currentTarget.getBoundingClientRect();
+    post({ type, x: e.clientX - box.x, y: e.clientY - box.y });
+  };
+  const leave = () => {
+    setOver(false);
+    post({ type: "aim" });
+  };
 
   const restart = () =>
     void api.post(`/projects/${id}/restart`).catch((e) => toast(messageOf(e), "error"));
@@ -109,7 +124,33 @@ export function PreviewPane({
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             className="absolute inset-0 size-full"
           />
-        ) : (
+        ) : null}
+        {src && path && onDropFile && (
+          // The frame would keep the drag to itself, so this lies on top of it.
+          // biome-ignore lint/a11y/noStaticElementInteractions: "Insert at the cursor" does the same without a mouse
+          <div
+            className={cx("absolute inset-0 -outline-offset-2 outline-cyan", over && "outline-2")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setOver(true);
+              aim(e, "aim");
+            }}
+            onDragLeave={leave}
+            onDrop={(e) => {
+              e.preventDefault();
+              onDropFile(path, () => aim(e, "find"));
+              leave();
+            }}
+          >
+            {over && (
+              <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-control bg-ink px-3 py-1.5 text-sm text-surface">
+                Drop it to insert it below the marked text
+              </p>
+            )}
+          </div>
+        )}
+        {!src && (
           <div className="grid h-full place-items-center p-8 text-center">
             {preview.state === "none" ? (
               <p className="max-w-xs text-muted">

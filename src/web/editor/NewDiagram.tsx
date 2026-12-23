@@ -1,11 +1,4 @@
-import type { EditorView } from "@codemirror/view";
-import {
-  callOf,
-  DIAGRAM_SOURCES,
-  type DiagramSource,
-  importOf,
-  importPlace,
-} from "../../shared/diagrams";
+import { DIAGRAM_SOURCES, type DiagramSource } from "../../shared/diagrams";
 import { NEW_FIGURES, type NewFigure } from "../figure/new";
 import { Sheet } from "../ui/controls";
 
@@ -49,27 +42,4 @@ export function NewDiagram({
       </div>
     </Sheet>
   );
-}
-
-/** Puts a new diagram at the cursor, on a line of its own, and its import at the top. */
-export function insertDiagram(view: EditorView, picked: NewKind, path: string) {
-  const figure = picked !== null && "pkg" in picked;
-  const kind = figure ? null : picked;
-  const { state } = view;
-  if (state.readOnly) return;
-  const { from, to } = state.selection.main;
-  const top = kind && importPlace(kind, state.doc.toString());
-  const add = kind && top !== null ? `${importOf(kind)}\n` : "";
-  const before = state.sliceDoc(state.doc.lineAt(from).from, from).trim() ? "\n" : "";
-  const after = state.sliceDoc(to, state.doc.lineAt(to).to).trim() ? "\n" : "";
-  const code = `${before}#${kind ? callOf(kind, path) : `${figure ? `include "${path}"` : `image("${path}")`}`}`;
-  view.dispatch({
-    changes: [
-      { from: top ?? 0, insert: add },
-      { from, to, insert: code + after },
-    ],
-    selection: { anchor: from + code.length + ((top ?? 0) <= from ? add.length : 0) },
-    userEvent: "input",
-    scrollIntoView: true,
-  });
 }

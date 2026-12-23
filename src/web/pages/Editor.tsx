@@ -1,3 +1,4 @@
+import { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
@@ -60,10 +61,18 @@ import {
 } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
 import { DiagramPreview } from "../diagram/DiagramPreview";
-import { CodeEditor, insertText, offsetAt, prefixLines, wrap } from "../editor/CodeEditor";
+import {
+  CodeEditor,
+  insertAssets,
+  insertText,
+  offsetAt,
+  prefixLines,
+  wrap,
+} from "../editor/CodeEditor";
 import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
 import { type FileActions, FileTree, join } from "../editor/FileTree";
-import { insertDiagram, NewDiagram, type NewKind } from "../editor/NewDiagram";
+import { type Asset, below, canInsert, insertionBelow } from "../editor/insert";
+import { NewDiagram, type NewKind } from "../editor/NewDiagram";
 import { Outline } from "../editor/Outline";
 import { PreviewPane } from "../editor/PreviewPane";
 import { ShareDialog } from "../editor/ShareDialog";
@@ -86,6 +95,7 @@ import {
 } from "../ui/controls";
 import { SettingsSection } from "../ui/settings";
 
+type Place = Parameters<Session["onGoto"]>[0];
 type Pane = "files" | "write" | "preview";
 
 const FigureEditor = lazy(() => import("../figure/FigureEditor"));
@@ -190,8 +200,16 @@ function Editor({ session }: { session: Session }) {
     [go],
   );
   useEffect(() => {
-    session.onGoto = (g) => open(g.fileId, (v) => offsetAt(v.state.doc, g));
+    session.onGoto = (g) => {
+      const answer = asked.current;
+      asked.current = null;
+      if (answer) answer(g);
+      else open(g.fileId, (v) => offsetAt(v.state.doc, g));
+    };
   }, [session, open]);
+
+  /** Waits for the place that something was dropped on, instead of going there. */
+  const asked = useRef<((g: Place) => void) | null>(null);
 
   const reveal = useCallback(() => {
     const v = view.current;
@@ -242,7 +260,7 @@ function Editor({ session }: { session: Session }) {
   // ── Files ──────────────────────────────────────────────────────────────
 
   const upload = async (folder: string, list: File[]) => {
-    const paths: string[] = [];
+    const done: { id: string; path: string }[] = [];
     for (const f of list) {
       try {
         const name = f.name.replace(/[\\/:*?"<>|]/g, "-") || "file";
@@ -251,24 +269,63 @@ function Editor({ session }: { session: Session }) {
           `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
           f,
         );
-        paths.push(r.path ?? path);
+        done.push({ id: r.id, path: r.path ?? path });
       } catch (e) {
         toast(`${f.name}: ${messageOf(e)}`, "error");
       }
     }
-    return paths;
+    return done;
+  };
+  /** A new text file arrives through the room, a moment after the server made it. */
+  const arrived = async (fileId: string) => {
+    for (let i = 0; i < 100 && !session.text(fileId); i++)
+      await new Promise((r) => setTimeout(r, 50));
   };
   /** A path as the open file has to write it. */
-  const relative = (path: string) => {
-    const here = file ? dirName(file.path) : "";
+  const relative = (path: string, from = file) => {
+    const here = from ? dirName(from.path) : "";
     return !here ? path : path.startsWith(`${here}/`) ? path.slice(here.length + 1) : `/${path}`;
   };
-  const insertFiles = async (list: File[]) => {
-    const paths = await upload(list.every((f) => isImagePath(f.name)) ? "images" : "", list);
-    const source = paths.map((p) =>
-      isImagePath(p) ? `#image("${relative(p)}")` : `"${relative(p)}"`,
-    );
-    return source.length ? source.join("\n") : null;
+  const assetOf = (f: { id: string; path: string }, from = file): Asset => ({
+    path: relative(f.path, from),
+    text: session.text(f.id)?.toString(),
+  });
+  /** A file that another one can use. Nothing can be put into itself. */
+  const assetAt = (path: string, from = file) => {
+    const f = files.find((x) => x.path === path && x.kind !== "folder");
+    return f && f.id !== from?.id && canInsert(path) ? assetOf(f, from) : null;
+  };
+  const uploadAssets = async (list: File[]) => {
+    const made = await upload(list.every((f) => isImagePath(f.name)) ? "images" : "", list);
+    const typ = made.filter((f) => extension(f.path) === "typ");
+    await Promise.all(typ.map((f) => arrived(f.id)));
+    if (made.some((f) => isFontPath(f.path)))
+      toast('The font is in the project. Use it by its name: #set text(font: "…")');
+    return made.map((f) => assetOf(f));
+  };
+  /** Puts a file below the text of the page that it was dropped on. */
+  const dropOnPage = async (path: string, find: () => void) => {
+    const g = await new Promise<Place | null>((answer) => {
+      asked.current = answer;
+      find();
+      setTimeout(() => {
+        if (asked.current === answer) asked.current = null;
+        answer(null);
+      }, 1_500);
+    });
+    const target = g && files.find((f) => f.id === g.fileId);
+    const text = target && session.text(target.id)?.toString();
+    const asset = target && assetAt(path, target);
+    if (g && target?.id && asset && text != null) {
+      const at = (doc: Text) => offsetAt(doc, g);
+      if (below(text, at(Text.of(text.split("\n")))) !== null)
+        return open(target.id, (v) => {
+          const spec = insertionBelow(v.state, at(v.state.doc), [asset]);
+          if (spec) v.dispatch(spec);
+          return v.state.selection.main.head;
+        });
+    }
+    toast("That part of the page is not written as text. Drop the file into the source.", "error");
   };
   const pickImages = () => {
     const input = Object.assign(document.createElement("input"), {
@@ -277,13 +334,15 @@ function Editor({ session }: { session: Session }) {
       accept: "image/*",
     });
     input.onchange = async () => {
-      const source = await insertFiles([...(input.files ?? [])]);
-      if (source && view.current) insertText(view.current, source);
+      const assets = await uploadAssets([...(input.files ?? [])]);
+      if (view.current) insertAssets(view.current, undefined, assets);
     };
     input.click();
   };
   const newDiagram = async (kind: NewKind, folder: string, insert: boolean) => {
     setPicking(null);
+    const put = (path: string, text?: string) =>
+      view.current && insertAssets(view.current, undefined, [{ path: relative(path), text }]);
     if (kind && "pkg" in kind) {
       const path = freeName(files, join(insert ? "figures" : folder, `${kind.stem}.typ`));
       try {
@@ -291,10 +350,8 @@ function Editor({ session }: { session: Session }) {
           path,
           text: kind.code,
         });
-        // It arrives through the room a moment later.
-        for (let i = 0; i < 100 && !session.text(r.id); i++)
-          await new Promise((done) => setTimeout(done, 50));
-        if (insert && view.current) insertDiagram(view.current, kind, relative(path));
+        await arrived(r.id);
+        if (insert) put(path, kind.code);
         setFigure({ file: r.id, at: drawnIn(kind.code)[0]?.from ?? 0 });
       } catch (e) {
         toast(messageOf(e), "error");
@@ -308,14 +365,14 @@ function Editor({ session }: { session: Session }) {
           path,
           text: kind.example,
         });
-        if (insert && view.current) insertDiagram(view.current, kind, relative(path));
+        if (insert) put(path);
         return openSource(r.id);
       }
       await api.put(
         `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
         new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" }),
       );
-      if (insert && view.current) insertDiagram(view.current, null, relative(path));
+      if (insert) put(path);
       setDiagram(path);
     } catch (e) {
       toast(messageOf(e), "error");
@@ -352,6 +409,7 @@ function Editor({ session }: { session: Session }) {
     const found = drawnIn(text).find((f) => f.from <= where && where <= f.to);
     if (file && found) setFigure({ file: file.id, at: found.from });
   };
+  const isTyp = file?.kind === "text" && extension(file.path) === "typ";
   const actions: FileActions = {
     open: (fileId) => open(fileId),
     create: async (path, folder) => {
@@ -362,6 +420,13 @@ function Editor({ session }: { session: Session }) {
       if (!folder) open(r.id);
     },
     diagram: (folder) => setPicking({ folder, insert: false }),
+    insert:
+      isTyp && !readOnly
+        ? (f) => {
+            setPane("write");
+            if (view.current) insertAssets(view.current, undefined, [assetOf(f)]);
+          }
+        : null,
     upload: async (folder, list) => void (await upload(folder, list)),
     move: async (from, to) => {
       try {
@@ -440,7 +505,6 @@ function Editor({ session }: { session: Session }) {
       )}
     </div>
   );
-  const isTyp = file?.kind === "text" && extension(file.path) === "typ";
   const diagramOf = (f: FileEntry, kind: DiagramSource, header?: ReactNode) => (
     <DiagramPreview
       key={f.id}
@@ -541,7 +605,8 @@ function Editor({ session }: { session: Session }) {
             onSave={() => void tidyOnSave(file.id)}
             onFormat={format}
             onDefinition={definition}
-            onFiles={insertFiles}
+            onFiles={uploadAssets}
+            assetAt={assetAt}
             onDiagram={openDiagram}
             holdsFigure={(path) => figureIn(path) !== null}
             onFigure={openFigure}
@@ -581,6 +646,7 @@ function Editor({ session }: { session: Session }) {
           id={id}
           state={state}
           onReveal={reveal}
+          onDropFile={readOnly ? null : (path, find) => void dropOnPage(path, find)}
           switcher={besides && <Beside value={beside} onChange={setBeside} />}
         />
       </Shown>

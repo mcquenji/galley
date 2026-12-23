@@ -40,6 +40,8 @@ import { diagramLanguage } from "../diagram/language";
 import { findFigures, mentionsPackage } from "../figure/figure";
 import { canDraw } from "../figure/new";
 import type { Session } from "../lib/session";
+import { dragged } from "./dragged";
+import { type Asset, insertion } from "./insert";
 import { languageServer, typstSyntax } from "./language";
 
 export interface CodeEditorProps {
@@ -54,8 +56,10 @@ export interface CodeEditorProps {
   onSave: () => void;
   onFormat: () => void;
   onDefinition: (offset: number) => void;
-  /** Uploads files and returns the source that shows them. */
-  onFiles: (files: File[]) => Promise<string | null>;
+  /** Uploads files, for this one to use. */
+  onFiles: (files: File[]) => Promise<Asset[]>;
+  /** A file of the project, for this one to use. */
+  assetAt: (path: string) => Asset | null;
   onDiagram: (path: string) => void;
   /** Whether an included file holds a figure that can be drawn. */
   holdsFigure: (path: string) => boolean;
@@ -156,12 +160,25 @@ export function CodeEditor(props: CodeEditorProps) {
               void insertFiles(view, files, view.state.selection.main.head);
               return true;
             },
-            drop(e, view) {
-              const files = [...(e.dataTransfer?.files ?? [])];
-              if (!files.length) return false;
+            dragover(e) {
+              const path = dragged.get();
+              if (!path || !e.dataTransfer) return false;
               e.preventDefault();
-              const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-              void insertFiles(view, files, pos ?? view.state.selection.main.head);
+              const fits = typst && !readOnly && live.current.assetAt(path);
+              e.dataTransfer.dropEffect = fits ? "copy" : "none";
+              return false;
+            },
+            drop(e, view) {
+              const path = dragged.get();
+              const files = [...(e.dataTransfer?.files ?? [])];
+              if (!path && !files.length) return false;
+              e.preventDefault();
+              const at = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+              if (!path) void insertFiles(view, files, at);
+              else if (typst) {
+                const asset = live.current.assetAt(path);
+                insertAssets(view, { from: at, to: at }, asset ? [asset] : []);
+              }
               return true;
             },
           }),
@@ -181,17 +198,12 @@ export function CodeEditor(props: CodeEditorProps) {
       if (live.current.readOnly) return;
       // The place moves along when someone types above it during the upload.
       const mark = Y.createRelativePositionFromTypeIndex(text, at);
-      const source = await live.current.onFiles(files);
-      if (!source || !view.dom.isConnected) return;
+      const assets = await live.current.onFiles(files);
+      if (!typst || !view.dom.isConnected) return;
       const pos =
         Y.createAbsolutePositionFromRelativePosition(mark, session.doc)?.index ??
         view.state.doc.length;
-      view.dispatch({
-        changes: { from: pos, insert: source },
-        selection: { anchor: pos + source.length },
-        userEvent: "input.paste",
-      });
-      view.focus();
+      insertAssets(view, { from: pos, to: pos }, assets);
     };
     view.current = v;
     live.current.onView(v);
@@ -287,6 +299,17 @@ export function prefixLines(view: EditorView, marker: string) {
     ),
     userEvent: "input",
   });
+  view.focus();
+}
+
+/** Puts files of the project into the document, instead of the selection if no place is given. */
+export function insertAssets(
+  view: EditorView,
+  at: { from: number; to: number } = view.state.selection.main,
+  assets: Asset[],
+) {
+  const spec = insertion(view.state, at, assets);
+  if (spec) view.dispatch(spec);
   view.focus();
 }
 
