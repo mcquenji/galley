@@ -704,11 +704,8 @@ export class Room {
       const { main, ...target } = await this.compileTarget();
       if (!main) return;
       const engine = this.deps.engines.of(main);
-      const [page, { title }] = await Promise.all([
-        engine.compile("png", { ...target, main, pages: "1", ppi: 64 }),
-        engine.render("pdf", { ...target, main }),
-      ]);
-      const png = page.files[0];
+      const { files, title } = await engine.render("png", { ...target, main, pages: "1", ppi: 64 });
+      const png = files[0];
       if (png)
         await this.deps.db
           .update(project)

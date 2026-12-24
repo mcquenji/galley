@@ -1,12 +1,16 @@
 # syntax=docker/dockerfile:1
 
+# LATEX=1 adds LaTeX, which makes the image about 1 GB larger.
+ARG LATEX=0
+
 # Typst, Tinymist and draw.io. A layer of its own, so code changes do not fetch them again.
 FROM debian:trixie-slim AS tools
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl unzip xz-utils \
   && rm -rf /var/lib/apt/lists/*
+ARG LATEX
 COPY scripts/fetch-tools.sh /fetch-tools.sh
-RUN bash /fetch-tools.sh /tools
+RUN LATEX=$LATEX bash /fetch-tools.sh /tools
 
 FROM node:26-trixie-slim AS build
 WORKDIR /app
@@ -26,6 +30,20 @@ RUN apt-get update \
     fonts-roboto fonts-open-sans fonts-inter fonts-lato fonts-firacode fonts-ebgaramond \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir /data && chown node:node /data
+# LATEX_PACKAGES takes more Debian packages, such as "texlive-lang-french" or "texlive-full".
+ARG LATEX
+ARG LATEX_PACKAGES=
+RUN if [ "$LATEX" = 1 ]; then \
+    apt-get update \
+    && apt-get install -y --no-install-recommends \
+      latexmk biber poppler-utils lmodern cm-super-minimal \
+      texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended \
+      texlive-bibtex-extra texlive-science texlive-pictures texlive-lang-german \
+      texlive-luatex texlive-xetex $LATEX_PACKAGES \
+    && rm -rf /var/lib/apt/lists/* \
+    # LuaLaTeX would look through all fonts again for every document.
+    && TEXMFVAR=/var/lib/texmf luaotfload-tool --update --force; \
+  fi
 WORKDIR /app
 ENV NODE_ENV=production \
   PORT=3000 \

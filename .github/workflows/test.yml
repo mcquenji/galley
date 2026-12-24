@@ -1,0 +1,55 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        latex: [0, 1]
+    name: ${{ matrix.latex == 1 && 'With LaTeX' || 'Without LaTeX' }}
+    # The system that Galley's image is made from. Ubuntu's setpriv has no Landlock yet.
+    container: node:26-trixie-slim
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: galley
+          POSTGRES_PASSWORD: galley
+          POSTGRES_DB: galley_test
+        options: --health-cmd "pg_isready -U galley" --health-interval 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://galley:galley@postgres:5432/galley_test
+      LATEX: ${{ matrix.latex }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils \
+            fonts-liberation fonts-noto-core fonts-inter fonts-lato
+          if [ "$LATEX" = 1 ]; then
+            apt-get install -y --no-install-recommends latexmk biber poppler-utils lmodern \
+              texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended \
+              texlive-bibtex-extra texlive-science texlive-lang-german texlive-luatex texlive-xetex
+            echo REQUIRE_LATEX=1 >> "$GITHUB_ENV"
+          fi
+      - run: npm install -g pnpm@12.25.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tools
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build

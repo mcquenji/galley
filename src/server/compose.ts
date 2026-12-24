@@ -28,8 +28,7 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
     toolsDir: path.resolve(env.TOOLS_DIR),
     dataDir: path.resolve(env.DATA_DIR),
   });
-  await runner.init();
-  const engines = new Engines(runner);
+  const engines = await Engines.start(runner, log);
 
   const providers = providersFrom(env);
   const access = new AccessService(

@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { hasDocumentClass } from "./latex.js";
 
 /**
  * A project is one Yjs document:
@@ -32,7 +33,7 @@ export const filesMap = (doc: Y.Doc) => doc.getMap<YFile>("files");
 export const metaMap = (doc: Y.Doc) => doc.getMap<unknown>("meta");
 
 const TEXT_EXTENSIONS = new Set(
-  "typ bib txt md csv tsv json yaml yml toml xml tex cbor-diag hayagriva csl tmtheme sublime-syntax py js ts c h cpp java r sql hs rs go sh html css mmd mermaid dot gv d2 wavedrom puml plantuml json5".split(
+  "typ bib txt md csv tsv json yaml yml toml xml tex sty cls bst bbx cbx def clo ltx bbl cbor-diag hayagriva csl tmtheme sublime-syntax py js ts c h cpp java r sql hs rs go sh html css mmd mermaid dot gv d2 wavedrom puml plantuml json5".split(
     " ",
   ),
 );
@@ -42,6 +43,10 @@ export const extension = (path: string) => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
 };
+/** What a document can be written in. The main file decides for the whole project. */
+export type Language = "typst" | "latex";
+export const languageOf = (path: string): Language | null =>
+  (({ typ: "typst", tex: "latex" }) as const)[extension(path)] ?? null;
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const dirName = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const isTextPath = (path: string) => TEXT_EXTENSIONS.has(extension(path));
@@ -119,17 +124,24 @@ export const fileText = (doc: Y.Doc, id: string): Y.Text | null => {
   return t instanceof Y.Text ? t : null;
 };
 
-/** The file that is compiled: the chosen one, else main.typ, else the first .typ file. */
+/**
+ * The file that is compiled: the chosen one, else main.typ, else the first .typ
+ * file. Without any, the same for .tex files, where only one with a
+ * `\\documentclass` can stand on its own.
+ */
 export function mainFile(doc: Y.Doc, files = listFiles(doc)): FileEntry | null {
-  const typ = files.filter((f) => f.kind === "text" && extension(f.path) === "typ");
-  const chosen = metaMap(doc).get("main");
-  return (
-    typ.find((f) => f.id === chosen) ??
-    typ.find((f) => f.path === "main.typ") ??
-    typ.find((f) => !f.path.includes("/")) ??
-    typ[0] ??
-    null
+  const texts = files.filter((f) => f.kind === "text" && languageOf(f.path));
+  const chosen = texts.find((f) => f.id === metaMap(doc).get("main"));
+  if (chosen) return chosen;
+  const first = (list: FileEntry[], name: string) =>
+    list.find((f) => f.path === name) ?? list.find((f) => !f.path.includes("/")) ?? list[0];
+  const typ = first(
+    texts.filter((f) => languageOf(f.path) === "typst"),
+    "main.typ",
   );
+  if (typ) return typ;
+  const whole = texts.filter((f) => hasDocumentClass(fileText(doc, f.id)?.toString() ?? ""));
+  return first(whole, "main.tex") ?? first(texts, "main.tex") ?? null;
 }
 
 /** Replaces only the part of a text that differs, so other people's cursors stay put. */
@@ -161,9 +173,12 @@ export function singleDiff(a: string, b: string) {
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 
-/** The .typ file that the others belong to, as far as one can tell from the outside. */
+/** The file that the others belong to, as far as one can tell from the outside. */
 export function guessMainOf(files: (readonly [path: string, text: string])[]): string | null {
-  const typ = files.filter(([p]) => extension(p) === "typ");
+  const typ = files.filter(([p]) => languageOf(p) === "typst");
+  const latex = guessLatexMain(files);
+  // A LaTeX document can have figures that are written in Typst.
+  if (!typ.length || (latex && !dirName(latex) && typ.every(([p]) => dirName(p)))) return latex;
   const top = typ.filter(([p]) => !dirName(p));
   const main = (list: typeof typ) => list.find(([p]) => baseName(p) === "main.typ");
   const used = new Set(
@@ -183,4 +198,15 @@ export function guessMainOf(files: (readonly [path: string, text: string])[]): s
       main(typ) ??
       typ[0])?.[0] ?? null
   );
+}
+
+function guessLatexMain(files: (readonly [path: string, text: string])[]): string | null {
+  const whole = files.filter(([p, text]) => languageOf(p) === "latex" && hasDocumentClass(text));
+  // Chapters that can also be compiled alone name the main file.
+  const free = whole.filter(
+    ([, text]) => !/\\documentclass\s*(?:\[[^\]]*\])?\s*\{subfiles\}/.test(text),
+  );
+  const depth = (p: string) => p.split("/").length;
+  const list = (free.length ? free : whole).toSorted(([a], [b]) => depth(a) - depth(b));
+  return (list.find(([p]) => baseName(p) === "main.tex") ?? list[0])?.[0] ?? null;
 }
