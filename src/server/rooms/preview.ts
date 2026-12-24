@@ -45,6 +45,15 @@ const SCRIPT = `
       root.classList.toggle("dim", !!m.dim);
     }
   });
+  // The editor shows its own menu, except where the browser's has more to offer:
+  // on links and marked text, and with Shift.
+  let marked = false;
+  addEventListener("pointerdown", () => { marked = !getSelection().isCollapsed; }, true);
+  addEventListener("contextmenu", (e) => {
+    if (marked || e.shiftKey || e.pointerType === "touch" || e.target.closest?.("a")) return;
+    e.preventDefault();
+    tell({ type: "menu", x: e.clientX, y: e.clientY });
+  });
   // The line or picture that something dropped here would follow.
   const nearest = (x, y) => {
     const far = (b) => 3 * Math.max(b.top - y, y - b.bottom, 0) + Math.max(b.left - x, x - b.right, 0);

@@ -6,7 +6,9 @@ import {
   AlignLeft,
   ArrowLeft,
   Bold,
+  ClipboardPaste,
   Copy,
+  CornerDownRight,
   Download,
   Eye,
   FileArchive,
@@ -23,6 +25,7 @@ import {
   PenLine,
   Redo2,
   RotateCw,
+  Scissors,
   Shapes,
   Sigma,
   Undo2,
@@ -81,6 +84,7 @@ import { api, download, messageOf, settingsQuery } from "../lib/api";
 import { type Peer, Session, type SessionState, useSession } from "../lib/session";
 import { setTheme, stored, type Theme, useMedia, useTheme } from "../lib/theme";
 import { tidy } from "../lib/tidy";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
 import {
   Avatar,
   Button,
@@ -88,6 +92,7 @@ import {
   Field,
   IconButton,
   Item,
+  MenuLine,
   MenuList,
   Register,
   Sheet,
@@ -139,6 +144,8 @@ function Editor({ session }: { session: Session }) {
   const [back, setBack] = useState<string | null>(null);
   const view = useRef<EditorView | null>(null);
   const jump = useRef<{ file: string; at: (v: EditorView) => number } | null>(null);
+  /** The menu of the source. */
+  const menu = useContextMenu<null>();
   const readOnly = state.role === "viewer";
   const { files, main, diagnostics } = state;
   const file = files.find((f) => f.id === chosen && f.kind !== "folder") ?? main;
@@ -218,6 +225,12 @@ function Editor({ session }: { session: Session }) {
       .request("reveal", session.position(file.id, v.state.selection.main.head))
       .catch(() => {});
   }, [session, file]);
+  /** The same, wherever the preview is hidden right now. */
+  const revealBeside = () => {
+    setPane("preview");
+    setBeside("document");
+    reveal();
+  };
   const definition = (offset: number) => {
     if (!file) return;
     session
@@ -597,11 +610,8 @@ function Editor({ session }: { session: Session }) {
             diagnostics={marks}
             onView={onView}
             onPoint={() => wide && reveal()}
-            onReveal={() => {
-              setPane("preview");
-              setBeside("document");
-              reveal();
-            }}
+            onReveal={revealBeside}
+            onMenu={(e) => menu.open(e, null)}
             onSave={() => void tidyOnSave(file.id)}
             onFormat={format}
             onDefinition={definition}
@@ -621,6 +631,21 @@ function Editor({ session }: { session: Session }) {
           />
         )}
       </div>
+      <ContextMenu menu={menu} label="Source">
+        {() =>
+          view.current && (
+            <SourceMenu
+              view={view.current}
+              typst={isTyp}
+              onDefinition={definition}
+              onReveal={revealBeside}
+              onPicture={pickImages}
+              onDiagram={() => setPicking({ folder: "diagrams", insert: true })}
+              onFormat={format}
+            />
+          )
+        }
+      </ContextMenu>
       {problems && (
         <Problems
           items={diagnostics}
@@ -990,6 +1015,118 @@ function Beside({
         </ToggleButton>
       ))}
     </ToggleButtonGroup>
+  );
+}
+
+function SourceMenu({
+  view,
+  typst,
+  onDefinition,
+  onReveal,
+  onPicture,
+  onDiagram,
+  onFormat,
+}: {
+  view: EditorView;
+  typst: boolean;
+  onDefinition: (offset: number) => void;
+  onReveal: () => void;
+  onPicture: () => void;
+  onDiagram: () => void;
+  onFormat: () => void;
+}) {
+  const { selection, readOnly } = view.state;
+  const marked = selection.ranges.some((r) => !r.empty);
+  const copy = async (cut: boolean) => {
+    const { state } = view;
+    const text = state.selection.ranges
+      .filter((r) => !r.empty)
+      .map((r) => state.sliceDoc(r.from, r.to))
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return toast(`The browser did not allow it. Press Ctrl+${cut ? "X" : "C"} instead.`, "error");
+    }
+    // Someone else may have typed in the meantime, and then this is not what was copied.
+    if (cut && view.state.doc === state.doc)
+      view.dispatch(state.replaceSelection(""), { userEvent: "delete.cut" });
+    view.focus();
+  };
+  const paste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text)
+        view.dispatch(view.state.replaceSelection(text), {
+          userEvent: "input.paste",
+          scrollIntoView: true,
+        });
+      else toast("There is no text to paste. Press Ctrl+V to paste a picture.");
+    } catch {
+      toast("The browser did not allow it. Press Ctrl+V instead.", "error");
+    }
+    view.focus();
+  };
+  return (
+    <>
+      {!readOnly && (
+        <Item icon={<Scissors />} hint="Ctrl+X" isDisabled={!marked} onAction={() => copy(true)}>
+          Cut
+        </Item>
+      )}
+      <Item icon={<Copy />} hint="Ctrl+C" isDisabled={!marked} onAction={() => copy(false)}>
+        Copy
+      </Item>
+      {!readOnly && (
+        <Item icon={<ClipboardPaste />} hint="Ctrl+V" onAction={paste}>
+          Paste
+        </Item>
+      )}
+      {typst && <MenuLine />}
+      {typst && !readOnly && marked && (
+        <>
+          <Item icon={<Bold />} hint="Ctrl+B" onAction={() => void wrap(view, "*")}>
+            Bold
+          </Item>
+          <Item icon={<Italic />} hint="Ctrl+I" onAction={() => void wrap(view, "_")}>
+            Italic
+          </Item>
+          <Item icon={<Sigma />} onAction={() => void wrap(view, "$")}>
+            Equation
+          </Item>
+        </>
+      )}
+      {typst && !readOnly && !marked && (
+        <>
+          <Item icon={<ImagePlus />} onAction={onPicture}>
+            Insert picture
+          </Item>
+          <Item icon={<Shapes />} onAction={onDiagram}>
+            Insert diagram
+          </Item>
+        </>
+      )}
+      {typst && !readOnly && <MenuLine />}
+      {typst && (
+        <>
+          <Item
+            icon={<CornerDownRight />}
+            hint="F12"
+            onAction={() => onDefinition(selection.main.head)}
+          >
+            Go to definition
+          </Item>
+          <Item icon={<Eye />} hint="Ctrl+J" onAction={onReveal}>
+            Show in the preview
+          </Item>
+        </>
+      )}
+      {typst && !readOnly && (
+        <Item icon={<AlignLeft />} hint="Shift+Alt+F" onAction={onFormat}>
+          Tidy up the source
+        </Item>
+      )}
+    </>
   );
 }
 

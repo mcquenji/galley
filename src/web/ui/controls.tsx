@@ -15,6 +15,7 @@ import {
   Modal,
   ModalOverlay,
   Popover,
+  Separator,
   Text,
   TextField,
   type TextFieldProps,
@@ -174,10 +175,15 @@ export function Sheet({
   );
 }
 
-export function MenuList<T extends object>(props: MenuProps<T> & { label: string }) {
-  const { label, ...rest } = props;
+export function MenuList<T extends object>(
+  props: MenuProps<T> & { label: string; offset?: number },
+) {
+  const { label, offset = 8, ...rest } = props;
   return (
-    <Popover className="pop min-w-52 overflow-auto rounded-lg border border-line bg-raised p-1 shadow-xl outline-none">
+    <Popover
+      offset={offset}
+      className="pop min-w-52 overflow-auto rounded-lg border border-line bg-raised p-1 shadow-xl outline-none"
+    >
       <Menu {...rest} aria-label={label} className="outline-none" />
     </Popover>
   );
@@ -218,6 +224,8 @@ export function Item({
     </MenuItem>
   );
 }
+
+export const MenuLine = () => <Separator className="my-1 h-px bg-line" />;
 
 export function Avatar({
   person,

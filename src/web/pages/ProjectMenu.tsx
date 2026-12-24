@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Copy,
+  ExternalLink,
   FolderInput,
   LayoutTemplate,
   LogOut,
@@ -16,6 +17,7 @@ import { MenuTrigger } from "react-aria-components";
 import type { Folder, ProjectSummary } from "../../shared/protocol";
 import { ShareDialog } from "../editor/ShareDialog";
 import { api, messageOf } from "../lib/api";
+import { ContextMenu, type ContextMenuState } from "../ui/context-menu";
 import { Button, cx, Field, IconButton, Item, MenuList, Sheet, toast } from "../ui/controls";
 import { refreshLibrary } from "./Library";
 
@@ -27,11 +29,14 @@ export function ProjectMenu({
   folders,
   meId,
   trash,
+  menu,
 }: {
   project: ProjectSummary;
   folders: Folder[];
   meId: string;
   trash: boolean;
+  /** Opened by a right click anywhere on the document. */
+  menu: ContextMenuState<null>;
 }) {
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -61,80 +66,97 @@ export function ProjectMenu({
       else toast(template ? `Saved "${name}" to your templates.` : `Created "${name}".`);
     });
 
+  const options = trash ? (
+    <>
+      <Item
+        icon={<RotateCcw />}
+        onAction={() => patch({ trashed: false }, `Restored "${p.name}".`)}
+      >
+        Restore
+      </Item>
+      <Item icon={<Trash2 />} danger onAction={() => setDialog("delete")}>
+        Delete for good
+      </Item>
+    </>
+  ) : (
+    <>
+      {p.isTemplate && (
+        <Item icon={<Copy />} onAction={() => copy(p.name)}>
+          Use this template
+        </Item>
+      )}
+      {p.role !== "viewer" && (
+        <Item icon={<Pencil />} onAction={() => setDialog("rename")}>
+          {p.isTemplate ? "Edit details" : "Rename"}
+        </Item>
+      )}
+      {!p.isTemplate && (
+        <Item icon={<FolderInput />} onAction={() => setDialog("move")}>
+          Move to folder
+        </Item>
+      )}
+      {!p.isTemplate && (
+        <Item icon={<UserPlus />} onAction={() => setDialog("share")}>
+          Share
+        </Item>
+      )}
+      {!p.isTemplate && (
+        <Item icon={<Copy />} onAction={() => copy(`${p.name} (copy)`)}>
+          Duplicate
+        </Item>
+      )}
+      {!p.isTemplate && (
+        <Item icon={<LayoutTemplate />} onAction={() => copy(p.name, true)}>
+          Save as template
+        </Item>
+      )}
+      {p.role === "owner" ? (
+        <Item
+          icon={<Trash2 />}
+          danger
+          onAction={() => patch({ trashed: true }, `Moved "${p.name}" to the trash.`)}
+        >
+          Move to trash
+        </Item>
+      ) : (
+        !p.isTemplate && (
+          <Item
+            icon={<LogOut />}
+            danger
+            onAction={() =>
+              act.mutate(() => api.put(`/projects/${p.id}/members/${meId}`, { role: null }))
+            }
+          >
+            Leave
+          </Item>
+        )
+      )}
+    </>
+  );
+
   return (
     <>
       <MenuTrigger>
         <IconButton label={`Options for ${p.name}`} className="-mr-2 size-8 pointer-coarse:size-11">
           <MoreHorizontal />
         </IconButton>
-        {trash ? (
-          <MenuList label="Options">
-            <Item
-              icon={<RotateCcw />}
-              onAction={() => patch({ trashed: false }, `Restored "${p.name}".`)}
-            >
-              Restore
-            </Item>
-            <Item icon={<Trash2 />} danger onAction={() => setDialog("delete")}>
-              Delete for good
-            </Item>
-          </MenuList>
-        ) : (
-          <MenuList label="Options">
-            {p.isTemplate && (
-              <Item icon={<Copy />} onAction={() => copy(p.name)}>
-                Use this template
-              </Item>
-            )}
-            {p.role !== "viewer" && (
-              <Item icon={<Pencil />} onAction={() => setDialog("rename")}>
-                {p.isTemplate ? "Edit details" : "Rename"}
-              </Item>
-            )}
-            {!p.isTemplate && (
-              <Item icon={<FolderInput />} onAction={() => setDialog("move")}>
-                Move to folder
-              </Item>
-            )}
-            {!p.isTemplate && (
-              <Item icon={<UserPlus />} onAction={() => setDialog("share")}>
-                Share
-              </Item>
-            )}
-            {!p.isTemplate && (
-              <Item icon={<Copy />} onAction={() => copy(`${p.name} (copy)`)}>
-                Duplicate
-              </Item>
-            )}
-            {!p.isTemplate && (
-              <Item icon={<LayoutTemplate />} onAction={() => copy(p.name, true)}>
-                Save as template
-              </Item>
-            )}
-            {p.role === "owner" ? (
-              <Item
-                icon={<Trash2 />}
-                danger
-                onAction={() => patch({ trashed: true }, `Moved "${p.name}" to the trash.`)}
-              >
-                Move to trash
-              </Item>
-            ) : (
-              !p.isTemplate && (
-                <Item
-                  icon={<LogOut />}
-                  danger
-                  onAction={() =>
-                    act.mutate(() => api.put(`/projects/${p.id}/members/${meId}`, { role: null }))
-                  }
-                >
-                  Leave
-                </Item>
-              )
-            )}
-          </MenuList>
-        )}
+        <MenuList label="Options">{options}</MenuList>
       </MenuTrigger>
+      <ContextMenu menu={menu}>
+        {() => (
+          <>
+            {!trash && (
+              <Item
+                icon={<ExternalLink />}
+                onAction={() => window.open(`/p/${p.id}`, "_blank", "noopener")}
+              >
+                Open in a new tab
+              </Item>
+            )}
+            {options}
+          </>
+        )}
+      </ContextMenu>
       {dialog === "rename" && (
         <Details project={p} busy={act.isPending} onClose={close} onSave={(b) => patch(b)} />
       )}

@@ -21,7 +21,18 @@ import {
 } from "../lib/api";
 import { dayName, time } from "../lib/format";
 import { useMedia } from "../lib/theme";
-import { Button, cx, Field, IconButton, Notice, Register, Sheet, toast } from "../ui/controls";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
+import {
+  Button,
+  cx,
+  Field,
+  IconButton,
+  Item,
+  Notice,
+  Register,
+  Sheet,
+  toast,
+} from "../ui/controls";
 
 export function HistoryPage() {
   const { id } = useParams({ from: "/app/p/$id/history" });
@@ -31,7 +42,8 @@ export function HistoryPage() {
   const project = useQuery(projectQuery(id));
   const versions = useQuery({ ...versionsQuery(id), refetchInterval: 30_000 });
   const [naming, setNaming] = useState<VersionInfo | "new" | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<VersionInfo | null>(null);
+  const menu = useContextMenu<VersionInfo>();
   const list = versions.data ?? [];
   const index = list.findIndex((v) => v.id === wanted);
   const selected = index >= 0 ? list[index] : wide ? list[0] : undefined;
@@ -55,10 +67,15 @@ export function HistoryPage() {
       await navigate({ to: "/p/$id", params: { id } });
     },
     onError: (e) => {
-      setConfirm(false);
+      setConfirm(null);
       toast(messageOf(e), "error");
     },
   });
+
+  const savePdf = (v: VersionInfo) =>
+    void download(`/projects/${id}/export?format=pdf&version=${v.id}`)
+      .then((name) => toast(`Saved as ${name}`))
+      .catch((e) => toast(messageOf(e), "error"));
 
   const listing = (
     <div className="h-full overflow-y-auto p-3">
@@ -84,6 +101,7 @@ export function HistoryPage() {
                   params={{ id }}
                   search={{ version: v.id }}
                   replace={wide}
+                  onContextMenu={(e) => menu.open(e, v)}
                   aria-current={v === selected ? "true" : undefined}
                   className={cx(
                     "flex min-h-11 items-start gap-3 rounded-control px-2 py-1.5 text-sm",
@@ -126,17 +144,11 @@ export function HistoryPage() {
             <Pencil />
           </IconButton>
         )}
-        <Button
-          onPress={() =>
-            void download(`/projects/${id}/export?format=pdf&version=${selected.id}`)
-              .then((name) => toast(`Saved as ${name}`))
-              .catch((e) => toast(messageOf(e), "error"))
-          }
-        >
+        <Button onPress={() => savePdf(selected)}>
           <Download /> PDF
         </Button>
         {canEdit && (
-          <Button look="primary" onPress={() => setConfirm(true)}>
+          <Button look="primary" onPress={() => setConfirm(selected)}>
             <RotateCcw /> Restore
           </Button>
         )}
@@ -184,6 +196,25 @@ export function HistoryPage() {
       ) : (
         <div className="min-h-0 flex-1">{detail ?? listing}</div>
       )}
+      <ContextMenu menu={menu}>
+        {(v) => (
+          <>
+            {canEdit && (
+              <Item icon={<Pencil />} onAction={() => setNaming(v)}>
+                Name this version
+              </Item>
+            )}
+            <Item icon={<Download />} onAction={() => savePdf(v)}>
+              Download as PDF
+            </Item>
+            {canEdit && (
+              <Item icon={<RotateCcw />} onAction={() => setConfirm(v)}>
+                Restore
+              </Item>
+            )}
+          </>
+        )}
+      </ContextMenu>
       {naming && (
         <NameDialog
           project={id}
@@ -191,22 +222,22 @@ export function HistoryPage() {
           onClose={() => setNaming(null)}
         />
       )}
-      {confirm && selected && (
-        <Sheet title="Restore this version?" isOpen onClose={() => setConfirm(false)}>
+      {confirm && (
+        <Sheet title="Restore this version?" isOpen onClose={() => setConfirm(null)}>
           <p className="mb-5 text-muted">
-            All files go back to how they were on {dayName(selected.createdAt)} at{" "}
-            {time(selected.createdAt)}, for everyone. The current state is kept as a version, so you
+            All files go back to how they were on {dayName(confirm.createdAt)} at{" "}
+            {time(confirm.createdAt)}, for everyone. The current state is kept as a version, so you
             can come back to it.
           </p>
           <div className="flex gap-2">
             <Button
               look="primary"
               isDisabled={restore.isPending}
-              onPress={() => restore.mutate(selected)}
+              onPress={() => restore.mutate(confirm)}
             >
               Restore
             </Button>
-            <Button onPress={() => setConfirm(false)}>Cancel</Button>
+            <Button onPress={() => setConfirm(null)}>Cancel</Button>
           </div>
         </Sheet>
       )}

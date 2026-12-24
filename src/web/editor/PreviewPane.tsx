@@ -1,9 +1,18 @@
-import { Contrast, LocateFixed, Minus, Plus, RotateCw, StretchHorizontal } from "lucide-react";
+import {
+  Code,
+  Contrast,
+  LocateFixed,
+  Minus,
+  Plus,
+  RotateCw,
+  StretchHorizontal,
+} from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, messageOf } from "../lib/api";
 import type { SessionState } from "../lib/session";
 import { stored, useDark } from "../lib/theme";
-import { Button, cx, IconButton, Register, toast } from "../ui/controls";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
+import { Button, cx, IconButton, Item, MenuLine, Register, toast } from "../ui/controls";
 import { useDragged } from "./dragged";
 
 const dimStore = stored<"on" | "off">("dim-pages", "off");
@@ -35,6 +44,8 @@ export function PreviewPane({
     ? `/api/projects/${id}/preview?connection=${encodeURIComponent(connection)}&key=${encodeURIComponent(preview.key)}`
     : null;
 
+  const menu = useContextMenu<{ x: number; y: number }>();
+  const { show: showMenu } = menu;
   const post = (m: object) => frame.current?.contentWindow?.postMessage(m, "*");
   const sendTheme = useRef(() => {});
   sendTheme.current = () => {
@@ -54,10 +65,15 @@ export function PreviewPane({
       if (e.source !== frame.current?.contentWindow || !e.data?.galley) return;
       if (e.data.type === "loaded") sendTheme.current();
       if (e.data.type === "pages") setPages(e.data);
+      if (e.data.type === "menu") {
+        const { x, y } = e.data;
+        const box = frame.current.getBoundingClientRect();
+        showMenu(box.x + x, box.y + y, { x, y });
+      }
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, []);
+  }, [showMenu]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: these are what the message depends on
   useEffect(() => sendTheme.current(), [dark, dim]);
 
@@ -72,6 +88,10 @@ export function PreviewPane({
     post({ type: "aim" });
   };
 
+  const toggleDim = () => {
+    dimStore.set(dim ? "off" : "on");
+    setDim(!dim);
+  };
   const restart = () =>
     void api.post(`/projects/${id}/restart`).catch((e) => toast(messageOf(e), "error"));
 
@@ -88,14 +108,7 @@ export function PreviewPane({
               <LocateFixed />
             </IconButton>
             {dark && (
-              <IconButton
-                label="Dark pages"
-                isActive={dim}
-                onPress={() => {
-                  dimStore.set(dim ? "off" : "on");
-                  setDim(!dim);
-                }}
-              >
+              <IconButton label="Dark pages" isActive={dim} onPress={toggleDim}>
                 <Contrast />
               </IconButton>
             )}
@@ -121,6 +134,11 @@ export function PreviewPane({
             ref={frame}
             title="Preview"
             src={src}
+            // Only for a right click that was meant for the frame while another menu was open.
+            onContextMenu={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              menu.open(e, { x: e.clientX - box.x, y: e.clientY - box.y });
+            }}
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             className="absolute inset-0 size-full"
           />
@@ -150,6 +168,37 @@ export function PreviewPane({
             )}
           </div>
         )}
+        <ContextMenu menu={menu} label="Preview">
+          {(at) => (
+            <>
+              <Item icon={<Code />} onAction={() => post({ type: "find", ...at })}>
+                Show this in the source
+              </Item>
+              <Item icon={<LocateFixed />} hint="Ctrl+J" onAction={onReveal}>
+                Show the cursor's place
+              </Item>
+              <MenuLine />
+              <Item icon={<Plus />} onAction={() => post({ type: "zoom", dir: 1 })}>
+                Zoom in
+              </Item>
+              <Item icon={<Minus />} onAction={() => post({ type: "zoom", dir: -1 })}>
+                Zoom out
+              </Item>
+              <Item icon={<StretchHorizontal />} onAction={() => post({ type: "fit" })}>
+                Fit width
+              </Item>
+              {dark && (
+                <Item icon={<Contrast />} onAction={toggleDim}>
+                  {dim ? "Light pages" : "Dark pages"}
+                </Item>
+              )}
+              <MenuLine />
+              <Item icon={<RotateCw />} onAction={restart}>
+                Restart preview
+              </Item>
+            </>
+          )}
+        </ContextMenu>
         {!src && (
           <div className="grid h-full place-items-center p-8 text-center">
             {preview.state === "none" ? (

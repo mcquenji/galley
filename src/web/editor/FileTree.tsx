@@ -15,7 +15,7 @@ import {
   Type,
   Upload,
 } from "lucide-react";
-import { type DragEvent, type ReactNode, useMemo, useState } from "react";
+import { type DragEvent, type MouseEvent, type ReactNode, useMemo, useState } from "react";
 import { MenuTrigger } from "react-aria-components";
 import { diagramSource } from "../../shared/diagrams";
 import {
@@ -28,6 +28,7 @@ import {
   isImagePath,
 } from "../../shared/doc";
 import type { Peer } from "../lib/session";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
 import { Avatar, Button, cx, Field, IconButton, Item, MenuList, Sheet } from "../ui/controls";
 import { dragged } from "./dragged";
 import { canInsert } from "./insert";
@@ -118,6 +119,8 @@ export function FileTree({
   const tree = useMemo(() => toTree(files), [files]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [ask, setAsk] = useState<Ask | null>(null);
+  /** Null for the empty space around the files. */
+  const menu = useContextMenu<Node | null>();
   const toggle = (path: string) =>
     setClosed((c) => {
       const next = new Set(c);
@@ -168,11 +171,43 @@ export function FileTree({
     </Item>,
   ];
 
+  /** Everything that can be done with a file or folder. */
+  const options = (n: Node) => (
+    <>
+      {!n.file && !readOnly ? addMenu(n.path) : null}
+      {n.file && actions.insert && canInsert(n.path) && n.file.id !== current ? (
+        <Item icon={<TextCursorInput />} onAction={() => n.file && actions.insert?.(n.file)}>
+          Insert at the cursor
+        </Item>
+      ) : null}
+      {n.file && extension(n.path) === "typ" && n.file.id !== main?.id && !readOnly ? (
+        <Item icon={<Star />} onAction={() => void actions.setMain(n.path)}>
+          Use as main file
+        </Item>
+      ) : null}
+      {n.file ? (
+        <Item icon={<Download />} onAction={() => n.file && actions.download(n.file)}>
+          Download
+        </Item>
+      ) : null}
+      {!readOnly ? (
+        <Item icon={<Pencil />} onAction={() => setAsk({ type: "rename", node: n })}>
+          Rename or move
+        </Item>
+      ) : null}
+      {!readOnly ? (
+        <Item icon={<Trash2 />} danger onAction={() => setAsk({ type: "remove", node: n })}>
+          Delete
+        </Item>
+      ) : null}
+    </>
+  );
+
   const row = (n: Node, depth: number): ReactNode => {
     const isOpen = !closed.has(n.path);
     const here = n.file ? peers.filter((p) => p.file === n.file?.id) : [];
     return (
-      <li key={n.path}>
+      <li key={n.path} onContextMenu={(e) => menu.open(e, n)}>
         <div
           className={cx(
             "group flex items-center rounded-control data-over:outline-2 data-over:outline-cyan",
@@ -210,37 +245,7 @@ export function FileTree({
             >
               <MoreHorizontal />
             </IconButton>
-            <MenuList label="Options">
-              {!n.file && !readOnly ? addMenu(n.path) : null}
-              {n.file && actions.insert && canInsert(n.path) && n.file.id !== current ? (
-                <Item
-                  icon={<TextCursorInput />}
-                  onAction={() => n.file && actions.insert?.(n.file)}
-                >
-                  Insert at the cursor
-                </Item>
-              ) : null}
-              {n.file && extension(n.path) === "typ" && n.file.id !== main?.id && !readOnly ? (
-                <Item icon={<Star />} onAction={() => void actions.setMain(n.path)}>
-                  Use as main file
-                </Item>
-              ) : null}
-              {n.file ? (
-                <Item icon={<Download />} onAction={() => n.file && actions.download(n.file)}>
-                  Download
-                </Item>
-              ) : null}
-              {!readOnly ? (
-                <Item icon={<Pencil />} onAction={() => setAsk({ type: "rename", node: n })}>
-                  Rename or move
-                </Item>
-              ) : null}
-              {!readOnly ? (
-                <Item icon={<Trash2 />} danger onAction={() => setAsk({ type: "remove", node: n })}>
-                  Delete
-                </Item>
-              ) : null}
-            </MenuList>
+            <MenuList label="Options">{options(n)}</MenuList>
           </MenuTrigger>
         </div>
         {!n.file && isOpen && n.children.length > 0 && (
@@ -255,6 +260,7 @@ export function FileTree({
       aria-label="Files"
       className="min-h-24 shrink-0 data-over:outline-2 data-over:-outline-offset-2 data-over:outline-cyan"
       {...drop("")}
+      {...(readOnly ? {} : { onContextMenu: (e: MouseEvent) => menu.open(e, null) })}
     >
       <div className="flex h-11 items-center justify-between pl-2">
         <h2 className="text-sm font-bold">Files</h2>
@@ -268,6 +274,7 @@ export function FileTree({
         )}
       </div>
       <ul>{tree.map((n) => row(n, 0))}</ul>
+      <ContextMenu menu={menu}>{(n) => (n ? options(n) : addMenu(""))}</ContextMenu>
       {ask && <AskDialog ask={ask} actions={actions} onClose={() => setAsk(null)} />}
     </section>
   );

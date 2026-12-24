@@ -1,10 +1,11 @@
-import { BringToFront, Copy, Redo2, SendToBack, Trash2, Undo2 } from "lucide-react";
+import { BringToFront, Code, Copy, Pencil, Redo2, SendToBack, Trash2, Undo2 } from "lucide-react";
 import { type ComponentType, useEffect, useMemo, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { baseName, dirName, type FileEntry } from "../../shared/doc";
 import { type Session, useSession } from "../lib/session";
 import { useMedia } from "../lib/theme";
-import { Button, cx, IconButton, Notice, Register } from "../ui/controls";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
+import { Button, cx, IconButton, Item, Notice, Register } from "../ui/controls";
 import { CircuitPanel } from "./CircuitPanel";
 import { circuitKind } from "./circuit-kind";
 import { isExpression } from "./code";
@@ -93,6 +94,13 @@ export default function FigureEditor({
     select([to === "front" ? count - 1 : 0]);
   };
 
+  const layered = only !== null && (plot || figure?.form === "block") && count > 1;
+  const openItem = (i: number) => {
+    setSelected([i]);
+    setFocusKey((k) => k + 1);
+  };
+  const menu = useContextMenu<null>();
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -179,7 +187,7 @@ export default function FigureEditor({
           <Button className="px-3" onPress={remove}>
             <Trash2 /> Delete
           </Button>
-          {only !== null && (plot || figure.form === "block") && count > 1 && (
+          {layered && (
             <>
               <IconButton label="To the front" onPress={() => arrange("front")}>
                 <BringToFront />
@@ -291,15 +299,64 @@ export default function FigureEditor({
                   tool={tool}
                   onToolDone={() => setTool(null)}
                   onChange={change}
-                  onOpen={(i) => {
-                    setSelected([i]);
-                    setFocusKey((k) => k + 1);
-                  }}
+                  onOpen={openItem}
+                  onMenu={(e) => menu.open(e, null)}
                   usual={(canvas && kind?.usual(canvas)) ?? null}
                   nameOf={(i) => (figure && kind ? kind.nameOf(figure, i) : "")}
                   busy={drawn.busy}
                   follow={plot}
                 />
+                <ContextMenu menu={menu} label="Figure">
+                  {() =>
+                    selected.length ? (
+                      <>
+                        {only !== null && (
+                          <Item icon={<Pencil />} hint="Enter" onAction={() => openItem(only)}>
+                            Edit
+                          </Item>
+                        )}
+                        <Item icon={<Copy />} onAction={duplicate}>
+                          Duplicate
+                        </Item>
+                        {layered && (
+                          <Item icon={<BringToFront />} onAction={() => arrange("front")}>
+                            To the front
+                          </Item>
+                        )}
+                        {layered && (
+                          <Item icon={<SendToBack />} onAction={() => arrange("back")}>
+                            To the back
+                          </Item>
+                        )}
+                        <Item icon={<Trash2 />} danger onAction={remove}>
+                          Delete
+                        </Item>
+                      </>
+                    ) : (
+                      <>
+                        <Item
+                          icon={<Undo2 />}
+                          hint="Ctrl+Z"
+                          isDisabled={!steps.undo}
+                          onAction={undo}
+                        >
+                          Undo
+                        </Item>
+                        <Item
+                          icon={<Redo2 />}
+                          hint="Ctrl+Y"
+                          isDisabled={!steps.redo}
+                          onAction={redo}
+                        >
+                          Redo
+                        </Item>
+                        <Item icon={<Code />} onAction={onSource}>
+                          Show the code
+                        </Item>
+                      </>
+                    )
+                  }
+                </ContextMenu>
                 {!drawn.drawing && !error && (
                   <div className="absolute inset-0 grid place-items-center bg-white">
                     <Register state="working" className="size-10" />

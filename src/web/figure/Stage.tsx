@@ -1,4 +1,5 @@
 import {
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -39,6 +40,8 @@ export interface StageProps {
   onToolDone: () => void;
   onChange: (change: Change) => void;
   onOpen: (i: number) => void;
+  /** A right click, after what is there was selected. */
+  onMenu?: (e: ReactMouseEvent) => void;
   usual: string | null;
   /** Names for people who cannot see the canvas. */
   nameOf: (i: number) => string;
@@ -576,6 +579,16 @@ export function Stage(props: StageProps) {
           if (!action.current && !places.length) setSketch(null);
         }}
         onDoubleClick={onDouble}
+        onContextMenu={(e) => {
+          if (!props.onMenu || !view || action.current) return;
+          // The menu key is about what is selected, wherever the pointer may be.
+          if (e.button === 2 || !selected.length) {
+            const i = tool ? null : itemAt(toWorld(local(e)), false);
+            if (i === null) props.onSelect([]);
+            else if (!selected.includes(i)) props.onSelect([i]);
+          }
+          props.onMenu(e);
+        }}
         onKeyDown={onKey}
         className={cx(
           "figure-stage absolute inset-0 touch-none overflow-hidden outline-none select-none",

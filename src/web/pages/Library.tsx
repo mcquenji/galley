@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouteContext, useSearch } from "@tanstack/react-router";
 import {
   ChevronRight,
+  ExternalLink,
   Files,
   Folder as FolderIcon,
   FolderPlus,
@@ -17,13 +18,22 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { type DragEvent, Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type DragEvent,
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Button as AriaButton, MenuSection, MenuTrigger, Separator } from "react-aria-components";
 import type { Folder, ProjectSummary } from "../../shared/protocol";
 import { api, libraryQuery, messageOf, queryClient } from "../lib/api";
 import { signOut } from "../lib/auth";
 import { ago } from "../lib/format";
 import { setTheme, type Theme, useTheme } from "../lib/theme";
+import { ContextMenu, useContextMenu } from "../ui/context-menu";
 import {
   Avatar,
   Button,
@@ -110,6 +120,33 @@ export function Library() {
     },
   });
 
+  const removeFolder = async (f: Folder) => {
+    try {
+      await api.delete(`/folders/${f.id}`);
+      await refreshLibrary();
+      toast(`Removed "${f.name}". Its documents moved up one level.`);
+      if (f.id === folder?.id)
+        await navigate({ to: "/", search: f.parentId ? { folder: f.parentId } : {} });
+    } catch (e) {
+      toast(messageOf(e), "error");
+    }
+  };
+  const folderOptions = (f: Folder) => (
+    <>
+      <Item icon={<Pencil />} onAction={() => setFolderDialog({ folder: f })}>
+        Rename folder
+      </Item>
+      <Item icon={<Trash2 />} danger onAction={() => void removeFolder(f)}>
+        Remove folder
+      </Item>
+    </>
+  );
+  /** Null for the empty space around the documents. */
+  const menu = useContextMenu<Folder | null>();
+  const onFolder = (f: Folder) => ({
+    onContextMenu: (e: MouseEvent) => menu.open(e, f),
+  });
+
   const title =
     view === "templates"
       ? "Templates"
@@ -119,12 +156,18 @@ export function Library() {
           ? "Shared with me"
           : (folder?.name ?? "Documents");
 
-  const nav = (
+  const nav = (inSheet: boolean) => (
     <nav aria-label="Library" className="flex flex-col gap-0.5">
       <NavLink active={!view && !folder} search={{}} icon={<Files />} {...drop(null)}>
         Documents
       </NavLink>
-      <FolderTree folders={folders} parentId={null} depth={1} current={folder?.id} drop={drop} />
+      <FolderTree
+        folders={folders}
+        parentId={null}
+        depth={1}
+        current={folder?.id}
+        propsOf={(f) => ({ ...drop(f.id), ...(inSheet ? {} : onFolder(f)) })}
+      />
       <NavLink active={view === "shared"} search={{ view: "shared" }} icon={<Users />}>
         Shared with me
       </NavLink>
@@ -145,11 +188,14 @@ export function Library() {
     <div className="flex min-h-dvh">
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface p-3 md:flex">
         <Wordmark />
-        {nav}
+        {nav(false)}
         <Account name={me.name} id={me.id} />
       </aside>
 
-      <main className="min-w-0 flex-1 px-4 pt-3 pb-28 sm:px-8 md:pt-7">
+      <main
+        className="min-w-0 flex-1 px-4 pt-3 pb-28 sm:px-8 md:pt-7"
+        {...(view === "trash" ? {} : { onContextMenu: (e) => menu.open(e, null) })}
+      >
         <div className="mb-4 flex items-center justify-between md:hidden">
           <div className="flex items-center">
             <IconButton label="Folders" className="-ml-2" onPress={() => setNavOpen(true)}>
@@ -189,30 +235,7 @@ export function Library() {
                   <IconButton label="Folder options">
                     <MoreHorizontal />
                   </IconButton>
-                  <MenuList label="Folder options">
-                    <Item icon={<Pencil />} onAction={() => setFolderDialog({ folder })}>
-                      Rename folder
-                    </Item>
-                    <Item
-                      icon={<Trash2 />}
-                      danger
-                      onAction={() =>
-                        void api
-                          .delete(`/folders/${folder.id}`)
-                          .then(async () => {
-                            await refreshLibrary();
-                            toast(`Removed "${folder.name}". Its documents moved up one level.`);
-                            await navigate({
-                              to: "/",
-                              search: folder.parentId ? { folder: folder.parentId } : {},
-                            });
-                          })
-                          .catch((e) => toast(messageOf(e), "error"))
-                      }
-                    >
-                      Remove folder
-                    </Item>
-                  </MenuList>
+                  <MenuList label="Folder options">{folderOptions(folder)}</MenuList>
                 </MenuTrigger>
               )}
             </div>
@@ -262,6 +285,7 @@ export function Library() {
                   to="/"
                   search={{ folder: f.id }}
                   {...drop(f.id)}
+                  {...onFolder(f)}
                   className="flex h-11 items-center gap-2.5 rounded-control bg-surface pr-4 pl-3 text-sm font-medium hover:bg-raised data-over:outline-2 data-over:outline-cyan"
                 >
                   <FolderIcon className="size-[18px] text-cyan" />
@@ -287,8 +311,49 @@ export function Library() {
         )}
       </main>
 
+      <ContextMenu menu={menu}>
+        {(f) =>
+          f ? (
+            <>
+              <Item
+                icon={<ExternalLink />}
+                onAction={() => window.open(`/?folder=${f.id}`, "_blank", "noopener")}
+              >
+                Open in a new tab
+              </Item>
+              <Item icon={<FolderPlus />} onAction={() => setFolderDialog({ parentId: f.id })}>
+                New folder in here
+              </Item>
+              {folderOptions(f)}
+            </>
+          ) : view === "templates" ? (
+            <Item icon={<Plus />} onAction={() => setCreating("template")}>
+              New template
+            </Item>
+          ) : (
+            <>
+              <Item icon={<Plus />} onAction={() => setCreating("document")}>
+                New document
+              </Item>
+              {!view && (
+                <Item
+                  icon={<FolderPlus />}
+                  onAction={() => setFolderDialog({ parentId: folder?.id ?? null })}
+                >
+                  New folder
+                </Item>
+              )}
+              {!view && (
+                <Item icon={<Import />} onAction={() => setCreating("import")}>
+                  Import
+                </Item>
+              )}
+            </>
+          )
+        }
+      </ContextMenu>
       <Sheet title="Library" isOpen={navOpen} onClose={() => setNavOpen(false)}>
-        {nav}
+        {nav(true)}
       </Sheet>
       {creating === "import" && (
         <ImportTypst
@@ -324,6 +389,10 @@ const Wordmark = () => (
   </Link>
 );
 
+type RowProps = Partial<Record<"onDragOver" | "onDragLeave" | "onDrop", (e: DragEvent) => void>> & {
+  onContextMenu?: (e: MouseEvent) => void;
+};
+
 function NavLink({
   active,
   search,
@@ -337,7 +406,7 @@ function NavLink({
   icon: ReactNode;
   children: ReactNode;
   depth?: number;
-} & Partial<Record<"onDragOver" | "onDragLeave" | "onDrop", (e: DragEvent) => void>>) {
+} & RowProps) {
   return (
     <Link
       to="/"
@@ -361,13 +430,14 @@ function FolderTree({
   parentId,
   depth,
   current,
-  drop,
+  propsOf,
 }: {
   folders: Folder[];
   parentId: string | null;
   depth: number;
   current: string | undefined;
-  drop: (to: string | null) => object;
+  /** What else a folder can do: take documents, and open its menu. */
+  propsOf: (f: Folder) => RowProps;
 }): ReactNode {
   return folders
     .filter((f) => f.parentId === parentId)
@@ -378,7 +448,7 @@ function FolderTree({
           search={{ folder: f.id }}
           icon={<FolderIcon />}
           depth={depth}
-          {...drop(f.id)}
+          {...propsOf(f)}
         >
           {f.name}
         </NavLink>
@@ -387,7 +457,7 @@ function FolderTree({
           parentId={f.id}
           depth={depth + 1}
           current={current}
-          drop={drop}
+          propsOf={propsOf}
         />
       </Fragment>
     ));
@@ -481,8 +551,9 @@ function Document({
     : p.role === "owner"
       ? `Edited ${ago(p.editedAt)}`
       : `${p.owner.name}, edited ${ago(p.editedAt)}`;
+  const menu = useContextMenu<null>();
   return (
-    <li className="min-w-0">
+    <li className="min-w-0" onContextMenu={(e) => menu.open(e, null)}>
       {p.trashedAt ? (
         <div className="opacity-70">{label}</div>
       ) : (
@@ -508,7 +579,13 @@ function Document({
             {p.memberCount}
           </span>
         )}
-        <ProjectMenu project={p} folders={folders} meId={meId} trash={view === "trash"} />
+        <ProjectMenu
+          project={p}
+          folders={folders}
+          meId={meId}
+          trash={view === "trash"}
+          menu={menu}
+        />
       </div>
     </li>
   );

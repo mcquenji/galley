@@ -53,6 +53,8 @@ export interface CodeEditorProps {
   /** The user put the cursor somewhere by pointing at it. */
   onPoint: () => void;
   onReveal: () => void;
+  /** A right click, with the cursor already where it was. */
+  onMenu: (e: MouseEvent) => void;
   onSave: () => void;
   onFormat: () => void;
   onDefinition: (offset: number) => void;
@@ -152,6 +154,17 @@ export function CodeEditor(props: CodeEditorProps) {
               if (pos === null) return false;
               live.current.onDefinition(pos);
               return true;
+            },
+            contextmenu(e, view) {
+              // A finger that rests on the text marks it, and brings its own menu.
+              const touch = "pointerType" in e && e.pointerType === "touch";
+              if (touch || !window.matchMedia("(pointer: fine)").matches) return false;
+              const at = view.posAtCoords({ x: e.clientX, y: e.clientY });
+              const { ranges } = view.state.selection;
+              if (at !== null && !ranges.some((r) => r.from <= at && at <= r.to))
+                view.dispatch({ selection: { anchor: at } });
+              live.current.onMenu(e);
+              return e.defaultPrevented;
             },
             paste(e, view) {
               const files = [...(e.clipboardData?.files ?? [])];
