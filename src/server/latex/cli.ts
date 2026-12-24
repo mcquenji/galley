@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { programOf, titleOf } from "../../shared/latex.js";
 import type { Logger } from "../logger.js";
@@ -41,6 +41,10 @@ const SYSTEM = [
 ];
 const READ = "read-file,read-dir,execute";
 const WRITE = `${READ},write-file,truncate,refer,make-reg,make-dir,make-sym,remove-file,remove-dir`;
+
+/** What fonts there are, for LuaLaTeX. The image comes with one for the system's fonts. */
+const FONT_LIST = "luatex-cache/generic/names";
+const SYSTEM_FONT_LIST = path.join("/var/lib/texmf", FONT_LIST);
 
 /** The programs without which there is no LaTeX. */
 const TOOLS = ["latexmk", "pdflatex", "pdftocairo", "pdfinfo", "synctex", "setpriv"];
@@ -146,7 +150,8 @@ export class LatexCli implements Engine {
     // Paths in LaTeX start at the folder of the main file.
     const cwd = path.join(o.root, path.dirname(o.main));
     const source = await readFile(path.join(o.root, o.main), "utf8");
-    const mode = { pdflatex: "-pdf", xelatex: "-pdfxe", lualatex: "-pdflua" }[programOf(source)];
+    const program = programOf(source);
+    const mode = { pdflatex: "-pdf", xelatex: "-pdfxe", lualatex: "-pdflua" }[program];
     const all = await readdir(o.root, { recursive: true, withFileTypes: true });
     // \include writes next to the output, in a folder with the same name.
     for (const d of all.filter((e) => e.isDirectory())) {
@@ -155,6 +160,10 @@ export class LatexCli implements Engine {
     }
     for (const dir of [".home", ".tmp"]) await mkdir(path.join(o.out, dir), { recursive: true });
     if (o.hasFonts) await writeFile(path.join(o.out, ".fonts.conf"), fontConfig(o.root));
+    // LuaLaTeX only takes the list from a folder it can write to, and takes seconds to make one.
+    const fontList = path.join(o.out, ".home/texmf-var", FONT_LIST);
+    if (program === "lualatex" && !existsSync(fontList) && existsSync(SYSTEM_FONT_LIST))
+      await cp(SYSTEM_FONT_LIST, fontList, { recursive: true });
 
     // latexmk sees that a file has changed, but not that one it did not find is there now.
     const names = [
@@ -186,7 +195,8 @@ export class LatexCli implements Engine {
         read: [o.root, ...(figures.dir ? [figures.dir] : [])],
         write: o.out,
         env: {
-          OSFONTDIR: o.root,
+          // LuaLaTeX only looks into subfolders with the slashes.
+          OSFONTDIR: `${o.root}//:/usr/share/fonts//`,
           // Before the project's own files: a PDF there may be an old export of the same figure.
           ...(figures.dir
             ? { TEXINPUTS: `${path.join(figures.dir, path.dirname(o.main))}:.:` }

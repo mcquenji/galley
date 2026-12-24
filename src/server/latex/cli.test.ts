@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -87,6 +88,29 @@ describe.skipIf(!found).concurrent("compiling", () => {
       expect(await text(r.files[0])).toContain("Übung");
     }
   });
+
+  test.for(["xelatex", "lualatex"])(
+    "%s takes fonts from the project and the system",
+    async (program) => {
+      const font = "/usr/share/fonts/truetype/lato/Lato-Regular.ttf";
+      if (!process.env.REQUIRE_LATEX && !existsSync(font)) return;
+      // The same font with a name that this system doesn't know.
+      const renamed = (await readFile(font, "latin1"))
+        .replaceAll("Lato", "Tola")
+        .replaceAll("\0L\0a\0t\0o", "\0T\0o\0l\0a");
+      const head =
+        "\\usepackage{fontspec}\\setmainfont{Tola}[UprightFont=Tola-Regular]\\setsansfont{Liberation Sans}";
+      const p = await project({
+        "main.tex": `% !TEX program = ${program}\n${doc("Own \\textsf{System}", head)}`,
+      });
+      await mkdir(path.join(p.root, "assets/fonts"), { recursive: true });
+      await writeFile(path.join(p.root, "assets/fonts/own.ttf"), renamed, "latin1");
+      const r = await latex.render("pdf", { ...p, hasFonts: true });
+      expect(r.errors).toBe("");
+      expect(r.warnings).toBe("");
+      expect(await text(r.files[0])).toContain("Own System");
+    },
+  );
 
   test("mistakes are named with their place, and there may still be pages", async () => {
     const r = await latex.render("png", {
