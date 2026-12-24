@@ -13,6 +13,7 @@ import {
 import { filesMap, fileText, listFiles, mainFile, singleDiff } from "../../shared/doc.js";
 import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
 import { project, session, user } from "../db/schema/index.js";
+import { hashOf } from "../projects/content.js";
 import { Projects } from "../projects/service.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
 
@@ -495,6 +496,23 @@ describe("files, folders and templates", () => {
     expect((await post("remove", { path: "parts" })).status).toBe(200);
     expect(await paths()).toEqual(["main.typ"]);
   });
+  test("a drawing is not saved over someone else's", async () => {
+    const id = await create({ "main.typ": "x" });
+    const put = async (svg: string, replaces?: string[]) => {
+      const q = new URLSearchParams({
+        path: "a.drawio.svg",
+        ...(replaces ? { replaces: replaces.map(hashOf).join() } : {}),
+      });
+      const p = `/projects/${id}/upload?${q}`;
+      return (await ada.api("PUT", p, undefined, strToU8(svg))).status;
+    };
+    expect(await put("<svg>1</svg>")).toBe(200);
+    expect(await put("<svg>2</svg>", ["<svg>1</svg>"])).toBe(200);
+    expect(await put("<svg>3</svg>", ["<svg>1</svg>"])).toBe(409);
+    expect(await put("<svg>3</svg>", [])).toBe(409);
+    // Saved before, but the answer got lost.
+    expect(await put("<svg>3</svg>", ["<svg>1</svg>", "<svg>2</svg>"])).toBe(200);
+  });
   test("moving a file changes the paths that lead to it", async () => {
     const id = await create({
       "main.typ": '#import "tools.typ"\n#include "parts/one.typ"\n#tools.note[See "tools.typ"]\n',
@@ -607,9 +625,15 @@ describe("versions", () => {
       expect(room.files().map((f) => f.path)).toEqual(["a/b.typ", "main.typ"]);
       expect(textOf(room.doc, "main.typ").text.toString()).toBe("eins");
     });
-    // The first one, what was there before restoring, and the restored state.
+    // The first one, what was there before deleting and before restoring, and the restored state.
     const all = await list();
-    expect(all.map((v) => v.kind)).toEqual(["restore", "auto", "auto"]);
+    expect(all.map((v) => v.kind)).toEqual(["restore", "auto", "auto", "auto"]);
+    const { manifest } = await ada.json<VersionDetail>(
+      "GET",
+      `/projects/${id}/versions/${all[2]?.id}`,
+    );
+    expect(Object.keys(manifest.files)).toEqual(["a/b.typ", "main.typ"]);
+    expect(manifest.files["main.typ"]?.size).toBe("eins zwei".length);
     const pdf = await ada.api("GET", `/projects/${id}/export?format=pdf&version=${all[1]?.id}`);
     expect(pdf.status).toBe(200);
     expect((await bob.api("GET", `/projects/${id}/versions/${first?.id}`)).status).toBe(404);

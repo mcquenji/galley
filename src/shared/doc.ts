@@ -69,6 +69,17 @@ export function cleanPath(raw: unknown): string | null {
   return path;
 }
 
+/** Follows a path as Typst does, from the folder of the file it is written in. */
+export function resolvePath(dir: string, written: string): string | null {
+  const out = written.startsWith("/") || !dir ? [] : dir.split("/");
+  for (const part of written.split("/")) {
+    if (!part || part === ".") continue;
+    if (part !== "..") out.push(part);
+    else if (out.pop() === undefined) return null;
+  }
+  return out.join("/");
+}
+
 /**
  * Every valid file, sorted by path. The document can be changed by any editor's
  * browser, so nothing in it is trusted: bad paths and duplicates are left out.

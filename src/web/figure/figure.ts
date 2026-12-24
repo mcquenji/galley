@@ -235,6 +235,19 @@ export function reorder(f: Figure, i: number, to: "front" | "back"): Edit[] {
   });
 }
 
+/** Where items are after someone else changed the figure. Those that cannot be told are left out. */
+export function follow(before: Figure, now: Figure, items: number[]): number[] {
+  const [a, b] = [before, now].map((f) => f.items.map((x) => x.code)) as [string[], string[]];
+  const once = (list: string[], code: string) => list.indexOf(code) === list.lastIndexOf(code);
+  return items.flatMap((i) => {
+    const code = a[i] ?? "";
+    if (b.includes(code) && once(a, code) && once(b, code)) return [b.indexOf(code)];
+    if (a.length !== b.length) return [];
+    // The same code, or the same place with code that no item had before.
+    return b[i] === code || (!b.includes(code) && !a.includes(b[i] ?? "")) ? [i] : [];
+  });
+}
+
 /** Sets a statement such as `set-style(…)` before all items. */
 export function prepend(f: Figure, code: string): Edit[] {
   const first = f.items[0];

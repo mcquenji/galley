@@ -3,7 +3,7 @@ import { Copy, Link2 } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import type { Person, Role } from "../../shared/protocol";
 import { api, messageOf, queryClient, sharingQuery } from "../lib/api";
-import { Avatar, Button, Field, IconButton, Notice, Sheet, toast } from "../ui/controls";
+import { Avatar, Button, copyText, Field, IconButton, Notice, Sheet, toast } from "../ui/controls";
 
 const selectClass =
   "h-9 rounded-control border border-line bg-raised px-2 text-sm pointer-coarse:h-11 pointer-coarse:text-base";
@@ -37,8 +37,7 @@ export function ShareDialog({
   const setMember = (userId: string, r: "editor" | "viewer" | null) =>
     change.mutate(() => api.put(`/projects/${id}/members/${userId}`, { role: r }));
   const linkUrl = (token: string) => new URL(`/join/${token}`, window.location.origin).href;
-  const copy = (token: string) =>
-    void navigator.clipboard.writeText(linkUrl(token)).then(() => toast("Link copied"));
+  const copy = (token: string) => void copyText(linkUrl(token), "Link copied");
 
   const s = sharing.data;
   const known = new Set([s?.owner.id, ...(s?.members.map((m) => m.id) ?? [])]);

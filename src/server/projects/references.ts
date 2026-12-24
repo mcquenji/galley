@@ -1,21 +1,10 @@
 import { typst_lezer } from "codemirror-lang-typst/lezer";
-import { baseName, dirName, type FileEntry } from "../../shared/doc.js";
+import { baseName, dirName, type FileEntry, resolvePath } from "../../shared/doc.js";
 
 export interface TextChange {
   from: number;
   to: number;
   insert: string;
-}
-
-/** Follows a path as Typst does, from the folder of the file it is written in. */
-function resolve(dir: string, written: string): string | null {
-  const out = written.startsWith("/") || !dir ? [] : dir.split("/");
-  for (const part of written.split("/")) {
-    if (!part || part === ".") continue;
-    if (part !== "..") out.push(part);
-    else if (out.pop() === undefined) return null;
-  }
-  return out.join("/");
 }
 
 function relative(dir: string, target: string) {
@@ -62,13 +51,13 @@ export function followMoves(
         if (!written || written.startsWith("@") || written.includes("\\")) return;
         // "figures/" is the start of a path that is put together in code.
         const folder = written.endsWith("/");
-        const old = resolve(oldDir, written);
+        const old = resolvePath(oldDir, written);
         if (!old || !(folder ? folders : targets).has(old)) return;
         const target = moved(old);
         let next = written.startsWith("/") ? `/${target}` : relative(newDir, target);
         if (written.startsWith("./") && !next.startsWith("../")) next = `./${next}`;
         if (folder) next += "/";
-        if (resolve(newDir, written) !== target)
+        if (resolvePath(newDir, written) !== target)
           changes.push({ from: from + 1, to: to - 1, insert: next });
         // `import "tools.typ"` alone also names the module after the file.
         const bare = node.parent?.name === "ModuleImport" && !node.nextSibling;

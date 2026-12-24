@@ -54,13 +54,13 @@ import type { UndoManager } from "yjs";
 import { callOf, type DiagramSource, diagramSource, importOf } from "../../shared/diagrams";
 import {
   baseName,
-  cleanPath,
   dirName,
   extension,
   type FileEntry,
   isDiagramPath,
   isFontPath,
   isImagePath,
+  resolvePath,
 } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
 import { DiagramPreview } from "../diagram/DiagramPreview";
@@ -80,7 +80,7 @@ import { Outline } from "../editor/Outline";
 import { PreviewPane } from "../editor/PreviewPane";
 import { ShareDialog } from "../editor/ShareDialog";
 import { drawnIn, onlyFigure } from "../figure/new";
-import { api, download, messageOf, settingsQuery } from "../lib/api";
+import { ApiError, api, download, messageOf, settingsQuery } from "../lib/api";
 import { type Peer, Session, type SessionState, useSession } from "../lib/session";
 import { setTheme, stored, type Theme, useMedia, useTheme } from "../lib/theme";
 import { tidy } from "../lib/tidy";
@@ -88,6 +88,7 @@ import { ContextMenu, useContextMenu } from "../ui/context-menu";
 import {
   Avatar,
   Button,
+  copyText,
   cx,
   Field,
   IconButton,
@@ -133,7 +134,10 @@ function Editor({ session }: { session: Session }) {
   const [problems, setProblems] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  /** The draw.io file that is open, by its id: it may be renamed meanwhile. */
   const [diagram, setDiagram] = useState<string | null>(null);
+  /** Its last state. If it is deleted, the editor stays open: it may hold unsaved work. */
+  const drawn = useRef<FileEntry>(undefined);
   const [picking, setPicking] = useState<{ folder: string; insert: boolean } | null>(null);
   /** The figure on the canvas: its file, and where its code begins. */
   const [figure, setFigure] = useState<{ file: string; at: number } | null>(null);
@@ -272,17 +276,31 @@ function Editor({ session }: { session: Session }) {
 
   // ── Files ──────────────────────────────────────────────────────────────
 
+  /** Adds a file under a name that is free, also if someone else takes the first choice just now. */
+  const add = async (path: string, data: Blob) => {
+    const taken = [...session.get().files];
+    for (let tries = 1; ; tries++) {
+      const free = freeName(taken, path);
+      const q = new URLSearchParams({ path: free, replaces: "" });
+      try {
+        return await api.put<{ id: string; path: string }>(`/projects/${id}/upload?${q}`, data);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409) || tries === 10) throw e;
+        taken.push({ id: "", kind: "blob", path: free });
+      }
+    }
+  };
   const upload = async (folder: string, list: File[]) => {
     const done: { id: string; path: string }[] = [];
     for (const f of list) {
       try {
-        const name = f.name.replace(/[\\/:*?"<>|]/g, "-") || "file";
-        const path = freeName(files, join(folder, name));
-        const r = await api.put<{ id: string; path?: string }>(
-          `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
-          f,
-        );
-        done.push({ id: r.id, path: r.path ?? path });
+        // Some systems take letters and their accents apart, and the project does not.
+        const name =
+          f.name
+            .replace(/[\\/:*?"<>|]/g, "-")
+            .normalize("NFC")
+            .trim() || "file";
+        done.push(await add(join(folder, name), f));
       } catch (e) {
         toast(`${f.name}: ${messageOf(e)}`, "error");
       }
@@ -316,6 +334,13 @@ function Editor({ session }: { session: Session }) {
       toast('The font is in the project. Use it by its name: #set text(font: "…")');
     return made.map((f) => assetOf(f));
   };
+  /** Puts files at the cursor, unless the user went to another file while they were being made. */
+  const insertHere = (assets: Asset[]) => {
+    if (!assets.length) return;
+    if (live.current.file?.id === file?.id && view.current)
+      insertAssets(view.current, undefined, assets);
+    else toast("Added to the project, but not inserted, because another file is open now.");
+  };
   /** Puts a file below the text of the page that it was dropped on. */
   const dropOnPage = async (path: string, find: () => void) => {
     const g = await new Promise<Place | null>((answer) => {
@@ -347,15 +372,13 @@ function Editor({ session }: { session: Session }) {
       accept: "image/*",
     });
     input.onchange = async () => {
-      const assets = await uploadAssets([...(input.files ?? [])]);
-      if (view.current) insertAssets(view.current, undefined, assets);
+      insertHere(await uploadAssets([...(input.files ?? [])]));
     };
     input.click();
   };
   const newDiagram = async (kind: NewKind, folder: string, insert: boolean) => {
     setPicking(null);
-    const put = (path: string, text?: string) =>
-      view.current && insertAssets(view.current, undefined, [{ path: relative(path), text }]);
+    const put = (path: string, text?: string) => insertHere([{ path: relative(path), text }]);
     if (kind && "pkg" in kind) {
       const path = freeName(files, join(insert ? "figures" : folder, `${kind.stem}.typ`));
       try {
@@ -371,9 +394,9 @@ function Editor({ session }: { session: Session }) {
       }
       return;
     }
-    const path = freeName(files, join(folder, `diagram.${kind?.endings[0] ?? "drawio.svg"}`));
     try {
       if (kind) {
+        const path = freeName(files, join(folder, `diagram.${kind.endings[0]}`));
         const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
           path,
           text: kind.example,
@@ -381,12 +404,10 @@ function Editor({ session }: { session: Session }) {
         if (insert) put(path);
         return openSource(r.id);
       }
-      await api.put(
-        `/projects/${id}/upload?path=${encodeURIComponent(path)}`,
-        new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" }),
-      );
-      if (insert) put(path);
-      setDiagram(path);
+      const empty = new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" });
+      const r = await add(join(folder, "diagram.drawio.svg"), empty);
+      if (insert) put(r.path);
+      setDiagram(r.id);
     } catch (e) {
       toast(messageOf(e), "error");
     }
@@ -398,17 +419,13 @@ function Editor({ session }: { session: Session }) {
   };
   /** The file that a path in the open file means. */
   const fileAt = (written: string) => {
-    const path = cleanPath(
-      written.startsWith("/")
-        ? written
-        : new URL(written, `http://x/${file ? encodeURI(file.path) : ""}`).pathname,
-    );
-    return files.find((f) => f.path === (path && decodeURIComponent(path)));
+    const path = resolvePath(file ? dirName(file.path) : "", written);
+    return files.find((f) => f.path === path);
   };
   const openDiagram = (written: string) => {
     const found = fileAt(written);
     if (found && diagramSource(found.path)) openSource(found.id);
-    else if (found) setDiagram(found.path);
+    else if (found) setDiagram(found.id);
     else toast(`There is no diagram at "${written}".`, "error");
   };
   const figureIn = (written: string) => {
@@ -442,16 +459,11 @@ function Editor({ session }: { session: Session }) {
         : null,
     upload: async (folder, list) => void (await upload(folder, list)),
     move: async (from, to) => {
-      try {
-        const { references: n } = await api.post<{ references: number }>(`/projects/${id}/move`, {
-          from,
-          to,
-        });
-        if (n) toast(`Updated ${n} ${n === 1 ? "path" : "paths"} in the source.`);
-      } catch (e) {
-        toast(messageOf(e), "error");
-        throw e;
-      }
+      const { references: n } = await api.post<{ references: number }>(`/projects/${id}/move`, {
+        from,
+        to,
+      });
+      if (n) toast(`Updated ${n} ${n === 1 ? "path" : "paths"} in the source.`);
     },
     remove: async (path) => void (await api.post(`/projects/${id}/remove`, { path })),
     setMain: async (path) => {
@@ -479,28 +491,52 @@ function Editor({ session }: { session: Session }) {
   );
   const copyCode = () => {
     if (!file || !written) return;
-    navigator.clipboard
-      .writeText(`${importOf(written)}\n#${callOf(written, `/${file.path}`)}\n`)
-      .then(() => toast("Copied. Paste it where the diagram belongs."))
-      .catch(() => toast("The browser did not allow copying.", "error"));
+    void copyText(
+      `${importOf(written)}\n#${callOf(written, `/${file.path}`)}\n`,
+      "Copied. Paste it where the diagram belongs.",
+    );
   };
   const figureFile = figure && files.find((f) => f.id === figure.file);
   const closeFigure = () => {
     void left(figure?.file);
     setFigure(null);
   };
-  const diagramFile = diagram ? files.find((f) => f.path === diagram) : undefined;
+  const found = files.find((f) => f.id === diagram);
+  if (found && !readOnly) drawn.current = found;
+  const diagramFile = drawn.current?.id === diagram ? drawn.current : undefined;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const warnings = diagnostics.length - errors;
   const openPeer = (p: Peer) => p.file && open(p.file);
 
+  const canvas = diagram && diagramFile && (
+    <DiagramEditor
+      key={diagram}
+      path={diagramFile.path}
+      source={blobUrl(id, diagramFile)}
+      hash={diagramFile.hash ?? ""}
+      save={async (svg, replaces) => {
+        const q = new URLSearchParams({ path: diagramFile.path, replaces: replaces.join() });
+        await api.put(`/projects/${id}/upload?${q}`, svg);
+      }}
+      onClose={() => {
+        drawn.current = undefined;
+        setDiagram(null);
+      }}
+    />
+  );
+
+  // The same element around it and its key keep the canvas as it is, with its unsaved work.
   if (state.closed)
     return (
-      <Closed
-        reason={state.closed}
-        unsaved={state.unsent ? files.filter((f) => session.unsentFiles.has(f.id)) : []}
-        download={actions.download}
-      />
+      <div>
+        <Closed
+          reason={state.closed}
+          opened={state.loaded}
+          unsaved={state.unsent ? files.filter((f) => session.unsentFiles.has(f.id)) : []}
+          download={actions.download}
+        />
+        {canvas}
+      </div>
     );
 
   const tree = (
@@ -626,7 +662,7 @@ function Editor({ session }: { session: Session }) {
             project={id}
             file={file}
             readOnly={readOnly}
-            onEdit={() => setDiagram(file.path)}
+            onEdit={() => setDiagram(file.id)}
             onDownload={() => actions.download(file)}
           />
         )}
@@ -709,7 +745,7 @@ function Editor({ session }: { session: Session }) {
           compact={!wide}
           onPress={() => {
             setPane("write");
-            setProblems(!problems || pane !== "write");
+            setProblems(!problems || (!wide && pane !== "write"));
           }}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -818,17 +854,7 @@ function Editor({ session }: { session: Session }) {
           />
         </Suspense>
       )}
-      {diagram && diagramFile && !readOnly && (
-        <DiagramEditor
-          key={diagram}
-          path={diagram}
-          source={blobUrl(id, diagramFile)}
-          save={async (svg) => {
-            await api.put(`/projects/${id}/upload?path=${encodeURIComponent(diagram)}`, svg);
-          }}
-          onClose={() => setDiagram(null)}
-        />
-      )}
+      {canvas}
     </div>
   );
 }
@@ -1407,6 +1433,7 @@ function MoreMenu({ id, compact, onShare }: { id: string; compact: boolean; onSh
         <MenuSection
           aria-label="Appearance"
           selectionMode="single"
+          disallowEmptySelection
           selectedKeys={themeKeys}
           onSelectionChange={(k) => setTheme([...k][0] as Theme)}
         >
@@ -1454,17 +1481,22 @@ function RenameDialog({ id, name, onClose }: { id: string; name: string; onClose
 /** `unsaved`: the files whose last changes did not make it. */
 function Closed({
   reason,
+  opened,
   unsaved,
   download,
 }: {
   reason: string;
+  /** Whether it could be opened in the first place. */
+  opened: boolean;
   unsaved: FileEntry[];
   download: (f: FileEntry) => void;
 }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
       <Register state="error" className="size-10" />
-      <h1 className="text-2xl font-extrabold tracking-[-0.02em]">This document was closed</h1>
+      <h1 className="text-2xl font-extrabold tracking-[-0.02em]">
+        {opened ? "This document was closed" : "This document can't be opened"}
+      </h1>
       <p className="text-muted">{reason}</p>
       {unsaved.length > 0 && (
         <div
@@ -1481,7 +1513,7 @@ function Closed({
       )}
       <div className="flex gap-2">
         <Button look="primary" onPress={() => window.location.reload()}>
-          Open it again
+          {opened ? "Open it again" : "Try again"}
         </Button>
         <Link
           to="/"

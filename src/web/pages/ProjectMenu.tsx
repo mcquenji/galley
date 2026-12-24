@@ -21,7 +21,7 @@ import { ContextMenu, type ContextMenuState } from "../ui/context-menu";
 import { Button, cx, Field, IconButton, Item, MenuList, Sheet, toast } from "../ui/controls";
 import { refreshLibrary } from "./Library";
 
-type Dialog = "rename" | "move" | "share" | "template" | "delete" | null;
+type Dialog = "rename" | "move" | "share" | "delete" | "leave" | null;
 
 /** Everything that can be done with a document from the library. */
 export function ProjectMenu({
@@ -120,13 +120,7 @@ export function ProjectMenu({
         </Item>
       ) : (
         !p.isTemplate && (
-          <Item
-            icon={<LogOut />}
-            danger
-            onAction={() =>
-              act.mutate(() => api.put(`/projects/${p.id}/members/${meId}`, { role: null }))
-            }
-          >
+          <Item icon={<LogOut />} danger onAction={() => setDialog("leave")}>
             Leave
           </Item>
         )
@@ -183,6 +177,25 @@ export function ProjectMenu({
               Delete for good
             </Button>
             <Button onPress={close}>Keep it</Button>
+          </div>
+        </Sheet>
+      )}
+      {dialog === "leave" && (
+        <Sheet title={`Leave "${p.name}"?`} isOpen onClose={close}>
+          <p className="mb-5 text-muted">
+            It disappears from your documents. To come back, you need a new invitation or a link.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              look="danger"
+              isDisabled={act.isPending}
+              onPress={() =>
+                act.mutate(() => api.put(`/projects/${p.id}/members/${meId}`, { role: null }))
+              }
+            >
+              Leave
+            </Button>
+            <Button onPress={close}>Stay</Button>
           </div>
         </Sheet>
       )}

@@ -37,6 +37,7 @@ export function useRendering<T>(
   const live = useRef({ job, running: false, gone: false });
   live.current.job = job;
 
+  const retry = useRef(() => {});
   const run = useCallback(async () => {
     const l = live.current;
     if (l.running) return;
@@ -72,13 +73,16 @@ export function useRendering<T>(
           return { drawing: { ...rest, url }, of: job.of, error: null, busy: false };
         });
       }
-    } catch {
+    } catch (e) {
+      // The picture of what was open before is still being drawn.
+      if ((e as Error).message === "one drawing at a time") window.setTimeout(retry.current, 300);
       // Offline. Drawn as soon as the connection is back.
-      setState((s) => ({ ...s, busy: false }));
+      else setState((s) => ({ ...s, busy: false }));
     } finally {
       l.running = false;
     }
   }, [session]);
+  retry.current = () => void run();
 
   useEffect(() => {
     live.current.gone = false;

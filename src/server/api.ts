@@ -242,8 +242,9 @@ export function createApi(deps: Deps) {
     async (c) => {
       const data = new Uint8Array(await c.req.arrayBuffer());
       const path = c.req.query("path") ?? "";
+      const replaces = c.req.query("replaces")?.split(",");
       return c.json(
-        await inRoom(c, "editor", (r) => projects.upload(r, c.get("actor"), path, data)),
+        await inRoom(c, "editor", (r) => projects.upload(r, c.get("actor"), path, data, replaces)),
       );
     },
   );
@@ -256,7 +257,10 @@ export function createApi(deps: Deps) {
   });
   app.post("/projects/:id/remove", async (c) => {
     const b = await body(c, z.object({ path: z.string() }));
-    await inRoom(c, "editor", (r) => projects.remove(r, c.get("actor"), b.path));
+    // The dialog promises that the history has it.
+    await inRoom(c, "editor", (r) =>
+      versions.keeping(r, c.get("me").name, () => projects.remove(r, c.get("actor"), b.path)),
+    );
     return c.json({ ok: true });
   });
   app.post("/projects/:id/main", async (c) => {

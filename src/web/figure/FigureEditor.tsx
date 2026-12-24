@@ -13,7 +13,15 @@ import { DrawPanel } from "./DrawPanel";
 import { drawKind } from "./draw-kind";
 import { FlowPanel } from "./FlowPanel";
 import { Group, TextBox } from "./fields";
-import { append, isOlder, PACKAGES, type Package, remove as removeFrom, reorder } from "./figure";
+import {
+  append,
+  follow,
+  isOlder,
+  PACKAGES,
+  type Package,
+  remove as removeFrom,
+  reorder,
+} from "./figure";
 import { flowKind } from "./flow-kind";
 import type { CanvasKind, Change, Tool } from "./kind";
 import { PlotList, PlotPanel } from "./PlotPanel";
@@ -47,14 +55,19 @@ export default function FigureEditor({
 }) {
   const { status, unsent } = useSession(session);
   const wide = useMedia("(min-width: 900px)");
-  const { open, edit, editFile, steps, undo, redo } = useFigure(session, file.id, at);
+  const [chosen, setSelected] = useState<number[]>([]);
+  const { open, edit, editFile, steps, undo, redo } = useFigure(
+    session,
+    file.id,
+    at,
+    (before, now) => setSelected((items) => follow(before, now, items)),
+  );
   const pkg = open?.source.pkg;
   const { kind = null, Panel } = (pkg && KINDS[pkg]) || {};
   const old = open && pkg ? isOlder(open.source.version, PACKAGES[pkg].since) : false;
   const drawn = useDrawing(session, status, dirName(file.path), old ? null : open, kind);
   const canvas = useCanvas(kind, open, drawn);
   const error = drawn.error && reason(drawn.error);
-  const [chosen, setSelected] = useState<number[]>([]);
   const [tool, setTool] = useState<Tool | null>(null);
   const [focusKey, setFocusKey] = useState(0);
   const figure = open?.figure ?? null;

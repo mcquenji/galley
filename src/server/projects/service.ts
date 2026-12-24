@@ -595,8 +595,12 @@ export class Projects {
     return id;
   }
 
-  /** Adds a file, or replaces the content of the one with the same path. */
-  async upload(room: Room, by: Actor, rawPath: string, data: Uint8Array) {
+  /**
+   * Adds a file, or replaces the content of the one with the same path. With
+   * `replaces`, only if the hash of that content is one of these. An empty one
+   * stands for a new file.
+   */
+  async upload(room: Room, by: Actor, rawPath: string, data: Uint8Array, replaces?: string[]) {
     if (data.length > MAX_FILE) throw new UserError(413, "Files can be up to 25 MB.");
     const target = () => {
       const clean = cleanPath(rawPath);
@@ -615,6 +619,8 @@ export class Projects {
     const stamp = (f: FileEntry | undefined) =>
       f && `${f.id} ${f.hash ?? room.text(f.id)?.toString()}`;
     const { existing, path } = target();
+    if (replaces && !replaces.includes(existing ? (existing.hash ?? "text") : ""))
+      throw new UserError(409, `Someone else changed, moved or deleted "${path}" in the meantime.`);
     const before = stamp(existing);
     const content = contentOf(path, data);
     if (content.kind === "blob") {

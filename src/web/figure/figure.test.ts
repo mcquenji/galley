@@ -1,6 +1,15 @@
 import { expect, test } from "vitest";
 import { apply } from "./code";
-import { append, type Figure, figuresIn, isOlder, readFigure, remove, reorder } from "./figure";
+import {
+  append,
+  type Figure,
+  figuresIn,
+  follow,
+  isOlder,
+  readFigure,
+  remove,
+  reorder,
+} from "./figure";
 
 const open = (doc: string): Figure => {
   const found = figuresIn(doc)[0];
@@ -80,6 +89,19 @@ test("adds, removes and reorders items without touching the others", () => {
   );
   const empty = open(`${FL}#diagram()`);
   expect(apply(empty.text, append(empty, ["n((0, 0))"]))).toBe("#diagram(\n  n((0, 0)),\n)");
+});
+
+test("a selection stays with its items when someone else changes the figure", () => {
+  const of = (...items: string[]) =>
+    open(`${FL}#diagram(${items.map((x) => `[${x}]`).join(", ")})`);
+  const before = of("a", "b", "c");
+  expect(follow(before, of("x", "a", "b", "c"), [1])).toEqual([2]);
+  expect(follow(before, of("a", "b", "x", "c"), [1, 2])).toEqual([1, 3]);
+  expect(follow(before, of("a", "c"), [1, 2])).toEqual([1]);
+  expect(follow(before, of("a", "b2", "c"), [1])).toEqual([1]);
+  expect(follow(before, of("b", "c", "a"), [0])).toEqual([2]);
+  expect(follow(before, of("b", "c", "a2"), [0])).toEqual([]);
+  expect(follow(of("a", "b", "b"), of("a", "b"), [0, 2])).toEqual([0]);
 });
 
 test("works in code blocks", () => {
