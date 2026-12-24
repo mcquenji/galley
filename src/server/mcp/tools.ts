@@ -7,6 +7,7 @@ import type { Deps } from "../api.js";
 import type { AgentScope } from "../auth/scopes.js";
 import { UserError } from "../errors.js";
 import { type Content, checkFiles, MAX_TEXT, normalizeText } from "../projects/content.js";
+import { NO_MAIN } from "../projects/exports.js";
 import { type Actor, folderPath } from "../projects/service.js";
 import { Edit, type Room } from "../rooms/room.js";
 import { CompileError } from "../tools/runner.js";
@@ -305,9 +306,13 @@ export function buildMcpServer(ctx: McpContext) {
     ({ project: id }) =>
       reading(id, async (room) => {
         const { main, ...t } = await room.compileTarget();
-        if (!main) return fail("This project has no .typ file to compile.");
+        if (!main) return fail(NO_MAIN);
         try {
           const r = await ctx.exports.check({ ...t, main });
+          if (r.errors)
+            return fail(
+              `Has errors, but there is a result with ${r.pages ?? "?"} pages:\n${r.errors}${r.warnings ? `\nWarnings:\n${r.warnings}` : ""}`,
+            );
           return text(
             `Compiles without errors: ${r.pages ?? "?"} pages, title ${r.title ? `"${r.title}"` : "not set"}.${r.warnings ? `\nWarnings:\n${r.warnings}` : ""}`,
           );
@@ -334,7 +339,7 @@ export function buildMcpServer(ctx: McpContext) {
     ({ project: id, from = 1, count = 1 }) =>
       reading(id, async (room) => {
         const { main, ...t } = await room.compileTarget();
-        if (!main) return fail("This project has no .typ file to compile.");
+        if (!main) return fail(NO_MAIN);
         const files = await ctx.exports.pictures({ ...t, main }, `${from}-${from + count - 1}`);
         if (!files.length) return fail("The document has fewer pages.");
         return {

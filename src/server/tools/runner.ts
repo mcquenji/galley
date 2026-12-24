@@ -75,7 +75,7 @@ const MAX_PARALLEL = 3;
 const MAX_WAITING = 30;
 
 export async function folderSize(dir: string) {
-  const names = await readdir(dir).catch(() => []);
+  const names = await readdir(dir, { recursive: true }).catch(() => []);
   const sizes = names.map((n) =>
     stat(path.join(dir, n)).then(
       (s) => s.size,

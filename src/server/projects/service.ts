@@ -6,6 +6,7 @@ import {
   extension,
   type FileEntry,
   isTextPath,
+  languageOf,
   listFiles,
   mainFile,
   metaMap,
@@ -737,8 +738,8 @@ export class Projects {
 
   setMain(room: Room, by: Actor, path: string) {
     const f = this.find(room, path);
-    if (f.kind !== "text" || extension(f.path) !== "typ")
-      throw new UserError(422, "Only .typ files can be the main file.");
+    if (f.kind !== "text" || !languageOf(f.path))
+      throw new UserError(422, "Only .typ and .tex files can be the main file.");
     room.edit(new Edit(by), () => metaMap(room.doc).set("main", f.id));
   }
 

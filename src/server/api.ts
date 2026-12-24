@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { baseName, extension } from "../shared/doc.js";
+import { baseName, languageOf } from "../shared/doc.js";
 import type { Me, Settings, SignInProvider } from "../shared/protocol.js";
 import { type AccessService, DENY_MESSAGES } from "./auth/access.js";
 import type { Auth } from "./auth/auth.js";
@@ -149,7 +149,7 @@ export function createApi(deps: Deps) {
     const files = await readZip(new Uint8Array(await c.req.arrayBuffer()));
     if (!files.size) throw new UserError(422, "This archive is empty.");
     const main = c.req.query("main");
-    if (main && (files.get(main)?.kind !== "text" || extension(main) !== "typ"))
+    if (main && (files.get(main)?.kind !== "text" || !languageOf(main)))
       throw new UserError(422, `There is no "${main.slice(0, 100)}" that could be the main file.`);
     return c.json({
       id: await projects.create(c.get("actor"), {

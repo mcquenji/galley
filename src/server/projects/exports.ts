@@ -24,6 +24,9 @@ export interface Exported {
 /** Pictures are drawn one per page, so a long document would fill the disk. */
 const MAX_PICTURES = 300;
 
+/** What to say about a project without a file that can be compiled. */
+export const NO_MAIN = "This project has no .typ or .tex file to compile.";
+
 interface Target {
   root: string;
   main: string;
@@ -131,11 +134,11 @@ export class Exports {
   ): Promise<T> {
     if (!version) {
       const { main, ...t } = await room.compileTarget();
-      if (!main) throw new UserError(422, "This project has no .typ file to compile.");
+      if (!main) throw new UserError(422, NO_MAIN);
       return fn({ ...t, main });
     }
     const { main, files } = await this.capture(room, version);
-    if (!main) throw new UserError(422, "This version has no .typ file to compile.");
+    if (!main) throw new UserError(422, "This version has no document to compile.");
     return this.compiled(room, main, files, fn);
   }
 

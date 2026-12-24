@@ -1,0 +1,165 @@
+/** What Galley has to know about LaTeX source, on both sides. */
+
+const VERBATIM = "verbatim|Verbatim|lstlisting|minted|comment|filecontents";
+const blank = (s: string) => s.replace(/[^\n]/g, " ");
+
+/** The source without comments and listings, which become spaces: places stay the same. */
+export const activeSource = (text: string) =>
+  text
+    .replace(
+      new RegExp(`(\\\\begin\\{(${VERBATIM})\\*?\\})([\\s\\S]*?)(?=\\\\end\\{\\2\\*?\\})`, "g"),
+      (_, open: string, _name, body: string) => open + blank(body),
+    )
+    .replace(/\\verb\*?([^\sA-Za-z*])[^\n]*?\1/g, blank)
+    .replace(/(?<=(?:^|[^\\])(?:\\\\)*)%[^\n]*/g, blank);
+
+export const hasDocumentClass = (text: string) =>
+  /\\document(?:class|style)\b/.test(text) &&
+  /\\document(?:class|style)\b/.test(activeSource(text));
+
+export type LatexProgram = "pdflatex" | "xelatex" | "lualatex";
+
+/**
+ * What to compile a main file with. A line such as `% !TEX program = xelatex`
+ * decides, and otherwise what it needs: only two of them can use system fonts.
+ */
+export function programOf(text: string): LatexProgram {
+  const said = /^\s*%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*(\w+)/im.exec(text)?.[1]?.toLowerCase();
+  if (said === "pdflatex" || said === "xelatex" || said === "lualatex") return said;
+  const packages = packagesOf(text);
+  const uses = (...names: string[]) => names.some((n) => packages.has(n));
+  if (uses("luacode", "luatexja", "emoji") || /\\directlua\b/.test(activeSource(text)))
+    return "lualatex";
+  return uses("fontspec", "unicode-math", "polyglossia", "mathspec", "xeCJK")
+    ? "xelatex"
+    : "pdflatex";
+}
+
+/** The packages that a file loads by itself. */
+export function packagesOf(text: string) {
+  return new Set(
+    [
+      ...activeSource(text).matchAll(
+        /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g,
+      ),
+    ].flatMap((m) => (m[1] ?? "").split(",").map((p) => p.trim())),
+  );
+}
+
+/** The text between the brace at `open` and the one that closes it. */
+export function group(text: string, open: number): { from: number; to: number } | null {
+  if (text[open] !== "{") return null;
+  for (let i = open + 1, depth = 1; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return { from: open + 1, to: i };
+  }
+  return null;
+}
+
+/** A heading or title as people read it. */
+export const plainText = (tex: string) =>
+  tex
+    .replace(/\\(?:label|footnote|thanks|index)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, "")
+    .replace(/\\texorpdfstring\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, "$1")
+    .replace(/\\(?:LaTeX|TeX)\b\s*(?:\{\})?/g, (m) => (m.includes("LaTeX") ? "LaTeX" : "TeX"))
+    .replace(/\\\\(?:\[[^\]]*\])?|~|\\[,;: ]/g, " ")
+    .replace(/\\([%&#_${}])/g, "$1")
+    .replace(/\\[A-Za-z]+\*?\s*/g, "")
+    .replace(/(^|[^\\])[{}$]/g, "$1")
+    .replace(/[{}]/g, "")
+    .replace(/---?/g, "–")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function titleOf(text: string): string | null {
+  const active = activeSource(text);
+  const at = /\\title\s*(?:\[[^\]]*\])?\s*(?=\{)/.exec(active);
+  const g = at && group(active, at.index + at[0].length);
+  return (g && plainText(active.slice(g.from, g.to))) || null;
+}
+
+const LEVELS = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph"];
+
+/** The headings of a file. The highest one it has is level 1. */
+export function headingsOf(text: string): { from: number; level: number; text: string }[] {
+  const active = activeSource(text);
+  const found = [];
+  for (const m of active.matchAll(
+    /\\(part|chapter|section|subsection|subsubsection|paragraph|frametitle)\*?\s*(?:\[[^\]]*\])?\s*(?=\{)/g,
+  )) {
+    const g = group(active, m.index + m[0].length);
+    const title = g && plainText(active.slice(g.from, g.to));
+    // A slide counts as part of the section it is in.
+    const level = m[1] === "frametitle" ? 3 : LEVELS.indexOf(m[1] ?? "");
+    if (title) found.push({ from: m.index, level, text: title });
+  }
+  const top = Math.min(...found.map((f) => f.level));
+  return found.map((f) => ({ ...f, level: f.level - top + 1 }));
+}
+
+/** A path that is written in the source. */
+export interface Reference {
+  command: string;
+  path: string;
+  from: number;
+  to: number;
+}
+
+/** Commands that take a path, and the endings that may be left out in it. */
+const PATHS: Record<string, string[]> = {
+  input: [".tex"],
+  include: [".tex"],
+  subfile: [".tex"],
+  includeonly: [".tex"],
+  includegraphics: [".pdf", ".png", ".jpg", ".jpeg"],
+  includepdf: [".pdf"],
+  addbibresource: [],
+  bibliography: [".bib"],
+  bibliographystyle: [".bst"],
+  lstinputlisting: [],
+  verbatiminput: [],
+  usepackage: [".sty"],
+  RequirePackage: [".sty"],
+  documentclass: [".cls"],
+  LoadClass: [".cls"],
+  graphicspath: [],
+};
+/** These take several, with commas in between. */
+const LISTS = new Set(["bibliography", "includeonly", "usepackage", "RequirePackage"]);
+
+export const endingsOf = (command: string) => ["", ...(PATHS[command] ?? [])];
+
+/** Every path in a file, without those that are put together by commands. */
+export function referencesIn(text: string): Reference[] {
+  const active = activeSource(text);
+  const out: Reference[] = [];
+  const add = (command: string, from: number, to: number) => {
+    const raw = active.slice(from, to);
+    const start = from + (raw.length - raw.trimStart().length);
+    const path = raw.trim();
+    if (path && !/[\\{}#$]/.test(path))
+      out.push({ command, path, from: start, to: start + path.length });
+  };
+  const commands = Object.keys(PATHS).join("|");
+  const all = new RegExp(
+    `\\\\(${commands})\\*?\\s*(?:<[^>]*>)?\\s*(?:\\[[^\\]]*\\]\\s*)*(?=\\{)`,
+    "g",
+  );
+  for (const m of active.matchAll(all)) {
+    const command = m[1] ?? "";
+    const g = group(active, m.index + m[0].length);
+    if (!g) continue;
+    if (command === "graphicspath") {
+      for (const p of active.slice(g.from, g.to).matchAll(/\{([^{}]*)\}/g))
+        add(command, g.from + p.index + 1, g.from + p.index + 1 + (p[1] ?? "").length);
+    } else if (LISTS.has(command)) {
+      let at = g.from;
+      for (const part of active.slice(g.from, g.to).split(",")) {
+        add(command, at, at + part.length);
+        at += part.length + 1;
+      }
+    } else add(command, g.from, g.to);
+  }
+  return out;
+}
