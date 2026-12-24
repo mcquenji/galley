@@ -4,11 +4,12 @@
 
 [galley.mcquenji.dev](https://galley.mcquenji.dev)
 
-A self-hosted editor for [Typst](https://typst.app) documents: write together, see the finished pages while typing, and let AI apps help over MCP.
+A self-hosted editor for [Typst](https://typst.app) documents, and for LaTeX ones if you want: write together, see the finished pages while typing, and let AI apps help over MCP.
 
 - Source with completion, hover docs, problems and formatting from [Tinymist](https://github.com/Myriad-Dreamin/tinymist), next to a live preview. Click in the preview to jump to the source; Ctrl+J goes the other way.
 - Several people in one document, with cursors. Share with people or by link, to edit or to view.
 - Projects with folders and files; a library with folders. Import and export as ZIP, and an import that takes over several projects from typst.app at once.
+- [LaTeX](#latex) documents next to Typst ones, with the same editor, preview, figures, versions and tools for AI apps.
 - Start from the built-in templates, any [Typst Universe](https://typst.app/universe) template, or your own, which can be offered to everyone.
 - A canvas for figures: flowcharts, state machines, class diagrams, commutative diagrams, circuits and free drawings are made by hand and stay plain Typst code ([fletcher](https://typst.app/universe/package/fletcher), [CeTZ](https://typst.app/universe/package/cetz), [zap](https://typst.app/universe/package/zap)). Plots are set up in a form, with formulas and tables ([lilaq](https://typst.app/universe/package/lilaq)). Both open from code that is already there, too.
 - Diagrams in [draw.io](https://www.drawio.com), saved as `*.drawio.svg` in the project and used like any picture. Or written as text in Mermaid, Graphviz, D2 or WaveDrom: a file of its own that people and agents can edit, drawn by a package from Typst Universe. The editor completes and highlights all four, draws the diagram beside the source while it is being written, and marks mistakes in their line.
@@ -56,6 +57,21 @@ Put a reverse proxy with HTTPS in front that sets `X-Forwarded-For` itself. Gall
 
 `/healthz` answers while the process runs, `/readyz` only with a database.
 
+### LaTeX
+
+LaTeX is off by default, because it makes the image about 1 GB larger. Build with `--build-arg LATEX=1` to add it. The image then has the most common parts of TeX Live; `--build-arg LATEX_PACKAGES="texlive-lang-french texlive-publishers"` adds more from Debian, and `texlive-full` adds everything. Packages cannot be installed from the editor, but a project can bring its own `.sty` and `.cls` files.
+
+A project is a LaTeX project when its main file ends in `.tex`.
+
+- `latexmk` runs it with pdfLaTeX, or with XeLaTeX if the document loads `fontspec`. A first line such as `% !TEX program = lualatex` decides otherwise. BibTeX and Biber work, shell escape does not.
+- The preview follows a moment after you stop typing, since LaTeX always sets the whole document. Completion and hover docs come from [TeXLab](https://github.com/latex-lsp/texlab), formatting from [tex-fmt](https://github.com/WGUNDERWOOD/tex-fmt).
+- Figures from the canvas, text diagrams and draw.io drawings work here as well. Galley draws each one to a PDF of the same name before LaTeX runs, so `\includegraphics{flow.pdf}` shows `flow.typ`. The ZIP export contains these PDFs.
+- Exports are PDF, PNG, SVG and ZIP. A ZIP from Overleaf can be imported.
+
+LaTeX documents can read and write files, so each run is confined with Landlock, which needs Linux 5.13 or later and a container runtime that allows it, as Docker does. Where that does not work, Galley says so in its log and leaves LaTeX off. Documents can then still be opened and edited.
+
+To develop with it, install TeX Live, `latexmk`, `biber` and `poppler-utils`, and get the rest with `LATEX=1 pnpm tools`. `setpriv` from util-linux must support Landlock, which it does in Debian 13.
+
 ### Signing in
 
 Set up at least one provider. With several, the sign-in page shows a button for each. Every provider needs the redirect address `<BETTER_AUTH_URL>/api/auth/callback/<id>`.
@@ -79,10 +95,11 @@ Zitadel goes by roles instead of the list. Its app is an OIDC web app with PKCE 
 ## How it works
 
 - `src/shared`: the document model and the messages between browser and server.
-- `src/server/rooms`: an open project. The server holds its Yjs document, a working copy on disk, and one Tinymist process, which gives completions and the preview. Edits are saved to Postgres within a few seconds.
+- `src/server/rooms`: an open project. The server holds its Yjs document, a working copy on disk, and one language server. For Typst that is Tinymist, which gives completions and the preview, for LaTeX it is TeXLab. Edits are saved to Postgres within a few seconds.
 - `src/server/projects`: library, files, versions, exports and templates.
 - `src/server/mcp`: the tools for AI apps. They edit the same live document people have open.
 - `src/server/typst`: compiling with the Typst CLI in a restricted working folder.
+- `src/server/latex`: compiling with `latexmk` in a sandbox, the LaTeX preview, and drawing figures for it.
 - `src/web`: the interface, with React and CodeMirror.
 - `starters`: the built-in templates. Each folder is a project plus a `starter.json`.
 - `site`: the about page, published to GitHub Pages on every push to `main` that changes it.
@@ -91,4 +108,4 @@ The preview and draw.io run in sandboxed frames with their own origin, so a docu
 
 ## License
 
-[MIT](LICENSE). `src/web/figure/outlines.json` is drawn with [zap](https://codeberg.org/grangelouis/zap) by Louis Grange. Typst, Tinymist and draw.io are downloaded when the image is built and keep their own licenses.
+[MIT](LICENSE). `src/web/figure/outlines.json` is drawn with [zap](https://codeberg.org/grangelouis/zap) by Louis Grange. Typst, Tinymist and draw.io are downloaded when the image is built and keep their own licenses, and so do TeX Live, TeXLab, tex-fmt, Poppler and PDF.js in an image with LaTeX.
