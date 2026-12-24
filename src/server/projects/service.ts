@@ -13,7 +13,7 @@ import {
   metaMap,
   setText,
 } from "../../shared/doc.js";
-import { blankLatex } from "../../shared/latex.js";
+import { blankLatex, hasDocumentClass } from "../../shared/latex.js";
 import type { Library, Person, ProjectSummary, Role } from "../../shared/protocol.js";
 import type { Db } from "../db/index.js";
 import {
@@ -41,7 +41,7 @@ import {
   newEntry,
   normalizeText,
 } from "./content.js";
-import { followMoves } from "./references.js";
+import { followMoves, followMovesInLatex } from "./references.js";
 import type { Starters } from "./starters.js";
 import type { Universe } from "./universe.js";
 
@@ -683,7 +683,7 @@ export class Projects {
 
   /**
    * Renames or moves a file, or a folder with everything in it. Paths to it in
-   * the .typ files change along. Returns how many did.
+   * the documents change along. Returns how many did.
    */
   move(room: Room, by: Actor, from: string, to: string): number {
     const list = listFiles(room.doc);
@@ -710,12 +710,23 @@ export class Projects {
     }
     const moved = (path: string) =>
       path === src || path.startsWith(`${src}/`) ? dest + path.slice(src.length) : path;
+    const sourceOf = (f: FileEntry) => ({
+      path: f.path,
+      text: room.text(f.id)?.toString() ?? "",
+    });
+    const main = mainFile(room.doc, list);
     const edits = list
-      .filter((f) => f.kind === "text" && extension(f.path) === "typ")
+      .filter((f) => f.kind === "text" && ["typ", "tex", "sty", "cls"].includes(extension(f.path)))
       .map((f) => {
         const text = room.text(f.id);
-        const source = { path: f.path, text: text?.toString() ?? "" };
-        return { text, changes: followMoves(source, list, moved) };
+        const source = sourceOf(f);
+        if (extension(f.path) === "typ") return { text, changes: followMoves(source, list, moved) };
+        // A document of its own next to the main one has paths of its own.
+        const whole =
+          main && languageOf(main.path) === "latex" && !hasDocumentClass(source.text)
+            ? sourceOf(main)
+            : source;
+        return { text, changes: followMovesInLatex(source, whole, list, moved) };
       });
     const all = edits.flatMap((e) => e.changes);
     room.edit(

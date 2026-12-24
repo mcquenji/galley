@@ -1,0 +1,6 @@
+{
+  "name": "LaTeX lab report",
+  "description": "A table and a plot from a CSV file, units, evaluation",
+  "order": 8,
+  "main": "main.tex"
+}

@@ -64,3 +64,27 @@ describe("archives from typst.app", () => {
     expect(again[0]).toMatchObject({ name: "q", main: "main.typ" });
   });
 });
+
+describe("archives from Overleaf", () => {
+  const DOC = "\\documentclass{article}\\begin{document}\\input{text/one}\\end{document}";
+  test("one project, or an archive for each", () => {
+    const files = { "main.tex": DOC, "text/one.tex": "1", "fig/plot.typ": "#x" };
+    const expected = ["Paper", ["fig/plot.typ", "main.tex", "text/one.tex"], "main.tex"];
+    expect(brief("Paper.zip", zip(files))).toEqual([expected]);
+    expect(
+      brief(
+        "Overleaf Projects (2 items).zip",
+        zip({ "Paper.zip": zip(files), "B.zip": zip({ "b.tex": DOC }) }),
+      ),
+    ).toEqual([expected, ["B", ["b.tex"], "b.tex"]]);
+  });
+  test("chapters are no documents, and no choice for the main file", () => {
+    const found = (files: Record<string, string>) => readProjects("p.zip", zip(files));
+    expect(found({ "one.tex": "1" })).toEqual([]);
+    expect(found({ "one.tex": "1", "thesis.tex": DOC })[0]).toMatchObject({
+      main: "thesis.tex",
+      choices: [],
+    });
+    expect(found({ "a.tex": DOC, "b.tex": DOC })[0]?.choices).toEqual(["a.tex", "b.tex"]);
+  });
+});

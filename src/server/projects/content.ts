@@ -71,13 +71,22 @@ export function buildState(files: Map<string, Content>, main?: string | null) {
   return { state, blobs };
 }
 
+/** What LaTeX leaves next to a document. It would be outdated, and is made again anyway. */
+const BUILT =
+  /(?:\.(?:aux|log|out|toc|lof|lot|lol|fls|fdb_latexmk|synctex\.gz|synctex|blg|bcf|run\.xml|nav|snm|vrb|idx|ilg|ind|xdv)|-blx\.bib)$/i;
+const isBuildProduct = (path: string, all: ReadonlySet<string>) =>
+  BUILT.test(path) && all.has(path.replace(BUILT, ".tex"));
+
 /** Checks names and sizes, and drops the clutter that archives tend to contain. */
 export function checkFiles(files: Iterable<[string, Uint8Array]>): Map<string, Content> {
   const out = new Map<string, Content>();
   const seen = new Set<string>();
   let total = 0;
-  for (const [raw, data] of files) {
+  const all = [...files];
+  const names = new Set(all.map(([p]) => p));
+  for (const [raw, data] of all) {
     const name = baseName(raw);
+    if (isBuildProduct(raw, names)) continue;
     if (raw.startsWith("__MACOSX/") || name === ".DS_Store" || raw.split("/").includes(".git"))
       continue;
     const path = cleanPath(raw);

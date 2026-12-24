@@ -1,0 +1,65 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{csquotes}
+\usepackage[margin=2.7cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage[tableposition=top]{caption}
+\usepackage{graphicx}
+\usepackage[style=numeric]{biblatex}
+\usepackage[hidelinks]{hyperref}
+\addbibresource{references.bib}
+
+\title{Heat flow in thin metal rods}
+\author{Your name\\Your university}
+\date{\today}
+\hypersetup{pdftitle={Heat flow in thin metal rods}, pdfauthor={Your name}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+  Say in a few sentences what you asked, what you did and what you found. Keep it short enough
+  that someone can decide from it whether to read on.
+\end{abstract}
+
+\section{Introduction}
+
+Say why the question matters and what is known about it already. Fourier described the flow of heat
+first~\cite{fourier1822}.
+
+\section{Method}
+
+The temperature $u(x, t)$ in the rod follows the heat equation
+\begin{equation}
+  \frac{\partial u}{\partial t} = \alpha \frac{\partial^2 u}{\partial x^2}
+  \label{eq:heat}
+\end{equation}
+where $\alpha$ is the thermal diffusivity. We solve equation~\eqref{eq:heat} with the values from
+table~\ref{tab:materials}.
+
+\begin{table}[ht]
+  \centering
+  \caption{The rods we used.}
+  \label{tab:materials}
+  \begin{tabular}{lrr}
+    \toprule
+    Material & $\alpha$ in mm\textsuperscript{2}/s & Length in cm \\
+    \midrule
+    Copper & 111 & 30 \\
+    Aluminium & 97 & 30 \\
+    Steel & 15 & 25 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Results}
+
+Show what you found, with figures and tables, and save the opinions for the discussion.
+
+\printbibliography
+
+\end{document}

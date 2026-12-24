@@ -1,0 +1,6 @@
+{
+  "name": "LaTeX article",
+  "description": "A paper with abstract, formulas and references",
+  "order": 7,
+  "main": "main.tex"
+}

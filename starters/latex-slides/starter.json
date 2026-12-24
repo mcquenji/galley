@@ -1,0 +1,1 @@
+{ "name": "LaTeX slides", "description": "A 16:9 presentation with Beamer", "order": 9, "main": "main.tex" }

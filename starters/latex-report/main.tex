@@ -1,0 +1,72 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage[tableposition=top]{caption}
+\usepackage{siunitx}
+\usepackage{csvsimple}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\title{Resistance of a copper wire}
+\author{Your name, your partner\\Laboratory 1, group 4}
+\date{14 March 2027}
+
+\begin{document}
+\maketitle
+
+\section{Goal}
+
+Find the specific resistance $\rho$ of copper from the voltage and current along a wire of known
+length.
+
+\section{Setup}
+
+The wire is $\ell = \qty{2.00}{\metre}$ long and $d = \qty{0.20}{\milli\metre}$ thick. Voltage and
+current are measured at the same time.
+
+\section{Measurements}
+
+% The table and the plot come straight from the file, so new values only go in one place.
+\begin{table}[ht]
+  \centering
+  \caption{Voltage and current along the wire.}
+  \label{tab:values}
+  \csvreader[
+    tabular=rrr,
+    table head=\toprule No. & $U$ in \unit{\milli\volt} & $I$ in \unit{\milli\ampere}\\\midrule,
+    table foot=\bottomrule,
+  ]{data/measurements.csv}{1=\voltage, 2=\current}{\thecsvrow & \voltage & \current}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width=0.75\linewidth, height=6cm, grid=major,
+      xlabel={$I$ in \unit{\milli\ampere}}, ylabel={$U$ in \unit{\milli\volt}},
+    ]
+      \addplot[only marks] table[col sep=comma, x=current_mA, y=voltage_mV]
+        {data/measurements.csv};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The voltage grows with the current.}
+  \label{fig:values}
+\end{figure}
+
+\section{Evaluation}
+
+The slope in figure~\ref{fig:values} is the resistance $R$. With the cross section
+$A = \pi d^2 / 4$ it gives
+\begin{equation}
+  \rho = \frac{R A}{\ell} .
+\end{equation}
+
+\section{Discussion}
+
+Compare the result with the literature value and explain where the difference may come from.
+
+\end{document}
