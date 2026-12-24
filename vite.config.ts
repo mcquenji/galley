@@ -13,6 +13,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: server, ws: true },
       "/drawio": server,
+      "/pdfjs": server,
       "/mcp": server,
       "/.well-known": server,
     },

@@ -141,6 +141,7 @@ export function patchPreviewPage(html: string, socketUrl: string) {
 
 /** Connects a browser's preview to the language server's preview of the same project. */
 export function proxyPreview(room: Room, ws: WebSocket, connection: string, log: Logger) {
+  if (room.preview?.port === null) return room.showLatex(ws, connection);
   const port = room.preview?.port;
   if (!port) {
     ws.close(1013, "preview not ready");

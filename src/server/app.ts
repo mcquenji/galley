@@ -18,6 +18,8 @@ export interface AppOptions {
   deps: Deps;
   publicDir: string;
   drawioDir: string;
+  /** What the viewer for LaTeX documents draws with. */
+  pdfjsDir: string;
   ready: () => Promise<boolean>;
 }
 
@@ -47,7 +49,7 @@ const DRAWIO_CSP = (origin: string) =>
     "frame-ancestors 'self'",
   ].join("; ");
 
-export function createApp({ deps, publicDir, drawioDir, ready }: AppOptions) {
+export function createApp({ deps, publicDir, drawioDir, pdfjsDir, ready }: AppOptions) {
   const app = new Hono();
   const origin = new URL(deps.baseURL).origin;
 
@@ -137,6 +139,17 @@ export function createApp({ deps, publicDir, drawioDir, ready }: AppOptions) {
     serveStatic({ root: drawioDir, rewriteRequestPath: (p) => p.replace(/^\/drawio/, "") }),
   );
   app.get("/drawio/*", (c) => c.notFound());
+
+  // The preview's frame has no origin of its own, so it counts as another site.
+  app.use("/pdfjs/*", cors({ origin: "*" }), async (c, next) => {
+    await next();
+    c.header("Cache-Control", "public, max-age=86400");
+  });
+  app.use(
+    "/pdfjs/*",
+    serveStatic({ root: pdfjsDir, rewriteRequestPath: (p) => p.replace(/^\/pdfjs/, "") }),
+  );
+  app.get("/pdfjs/*", (c) => c.notFound());
 
   if (existsSync(publicDir)) {
     app.use("*", async (c, next) => {

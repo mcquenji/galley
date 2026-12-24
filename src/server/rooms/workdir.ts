@@ -9,6 +9,8 @@ export type DiskFile =
 /** The project's files on disk, for the Typst tools. A copy: the database has the originals. */
 export class Workdir {
   private readonly written = new Map<string, string>();
+  /** Goes up whenever something on the disk is written or removed. */
+  changes = 0;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -39,6 +41,7 @@ export class Workdir {
         await this.pruneEmpty(dirName(rel), files);
       }
       this.written.delete(rel);
+      this.changes++;
     }
     for (const [rel, file] of files) {
       const stamp =
@@ -63,6 +66,7 @@ export class Workdir {
         }
       }
       this.written.set(rel, stamp);
+      this.changes++;
     }
   }
 

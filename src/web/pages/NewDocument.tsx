@@ -8,7 +8,7 @@ import { refreshLibrary, Thumbnail, thumbnailOf } from "./Library";
 import { ShareToggle } from "./ProjectMenu";
 
 type Source =
-  | { from: "blank" }
+  | { from: "blank"; language?: "latex" }
   | { from: "starter"; slug: string }
   | { from: "project"; id: string }
   | { from: "universe"; name: string };
@@ -142,6 +142,14 @@ export function NewDocument({
           <legend className="sr-only">Start from</legend>
           <div className="grid grid-cols-2 gap-x-7 gap-y-7 sm:grid-cols-4 lg:grid-cols-5">
             {!q && option({ from: "blank" }, "Blank page", "An empty main.typ", null)}
+            {!q &&
+              data?.latex &&
+              option(
+                { from: "blank", language: "latex" },
+                "Blank LaTeX document",
+                "A main.tex with a title",
+                null,
+              )}
             {own.map((t) =>
               option(
                 { from: "project", id: t.id },

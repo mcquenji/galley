@@ -58,6 +58,8 @@ export interface Starter {
 }
 
 export interface Library {
+  /** Whether this server compiles LaTeX. */
+  latex: boolean;
   projects: ProjectSummary[];
   templates: ProjectSummary[];
   folders: Folder[];
@@ -133,11 +135,28 @@ export interface Requests {
 export type RequestName = keyof Requests;
 
 export type ServerEvent =
-  | { event: "hello"; role: Role; connection: string; name: string }
+  | {
+      event: "hello";
+      role: Role;
+      connection: string;
+      name: string;
+      /** Whether this server compiles LaTeX. */
+      latex: boolean;
+    }
   | { event: "renamed"; name: string }
   | { event: "diagnostics"; items: Diagnostic[] }
-  /** The preview (re)started. The page must be loaded again when `key` changes. */
-  | { event: "preview"; state: "starting" | "ready" | "none" | "failed"; key: string; url?: string }
+  /**
+   * The preview (re)started. The page must be loaded again when `key` changes.
+   * "broken": the document has mistakes and no pages yet. "unavailable": this
+   * server does not have what the document needs.
+   */
+  | {
+      event: "preview";
+      state: "starting" | "ready" | "none" | "failed" | "broken" | "unavailable";
+      key: string;
+    }
+  /** For documents that are compiled as a whole. "outdated": the pages are from before a mistake. */
+  | { event: "build"; running: boolean; outdated: boolean }
   /** The user clicked in the preview: go to this place in the source. */
   | { event: "goto"; fileId: string; line: number; character: number }
   | { event: "versions" }

@@ -32,7 +32,7 @@ export function PreviewPane({
   /** Leads to other things that can be shown here. */
   switcher?: ReactNode;
 }) {
-  const { preview, connection } = state;
+  const { preview, connection, build } = state;
   const frame = useRef<HTMLIFrameElement>(null);
   const [pages, setPages] = useState<{ current: number; total: number; scale: number } | null>(
     null,
@@ -40,6 +40,7 @@ export function PreviewPane({
   const [dim, setDim] = useState(dimStore.get() === "on");
   const dark = useDark();
   const ready = preview.state === "ready" && connection !== "";
+  const busy = useLasting(ready && build.running, 1_500);
   const src = ready
     ? `/api/projects/${id}/preview?connection=${encodeURIComponent(connection)}&key=${encodeURIComponent(preview.key)}`
     : null;
@@ -101,6 +102,7 @@ export function PreviewPane({
         {switcher}
         <p className="mr-auto pl-1.5 text-sm text-muted tabular-nums">
           {ready && pages && `Page ${pages.current} of ${pages.total}`}
+          {busy && <span className="ml-3">Updating…</span>}
         </p>
         {ready && (
           <>
@@ -127,6 +129,11 @@ export function PreviewPane({
           </>
         )}
       </div>
+      {ready && build.outdated && !busy && (
+        <p role="status" className="bg-magenta-tint px-3.5 py-1.5 text-sm text-magenta">
+          These pages are from before the last error.
+        </p>
+      )}
       <div className="relative min-h-0 flex-1">
         {src ? (
           <iframe
@@ -203,7 +210,18 @@ export function PreviewPane({
           <div className="grid h-full place-items-center p-8 text-center">
             {preview.state === "none" ? (
               <p className="max-w-xs text-muted">
-                There is nothing to show yet. Add a file that ends in .typ to this project.
+                There is nothing to show yet. Add a file that ends in{" "}
+                {state.latex ? ".typ or .tex" : ".typ"} to this project.
+              </p>
+            ) : preview.state === "unavailable" ? (
+              <p className="max-w-xs text-muted">
+                This is a LaTeX document, and this Galley server is only set up for Typst. You can
+                edit the source, but not see its pages.
+              </p>
+            ) : preview.state === "broken" ? (
+              <p className="max-w-xs text-muted">
+                There are no pages yet, because of an error in the source. The list of problems says
+                where it is.
               </p>
             ) : preview.state === "failed" ? (
               <div className="flex max-w-xs flex-col items-center gap-4">
@@ -223,4 +241,15 @@ export function PreviewPane({
       </div>
     </section>
   );
+}
+
+/** True once something has been true for a while, so that short moments do not flicker. */
+function useLasting(value: boolean, ms: number) {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!value) return setLasting(false);
+    const timer = window.setTimeout(() => setLasting(true), ms);
+    return () => window.clearTimeout(timer);
+  }, [value, ms]);
+  return lasting;
 }

@@ -10,11 +10,12 @@ import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import {
   cleanPath,
-  extension,
   type FileEntry,
   filesMap,
   fileText,
   isFontPath,
+  type Language,
+  languageOf,
   listFiles,
   mainFile,
 } from "../../shared/doc.js";
@@ -31,12 +32,21 @@ import {
 import type { Db } from "../db/index.js";
 import { blob, project } from "../db/schema/index.js";
 import { UserError } from "../errors.js";
+import { LivePreview } from "../latex/live.js";
+import { findWord } from "../latex/synctex.js";
 import type { Logger } from "../logger.js";
 import type { Engines } from "../tools/engines.js";
 import { CompileError } from "../tools/runner.js";
 import { toCompletions } from "./completions.js";
 import { Guard } from "./guard.js";
-import { type LspDiagnostic, type LspRange, offsetToPosition, positionToOffset } from "./lsp.js";
+import {
+  type LanguageServer,
+  type LspDiagnostic,
+  type LspRange,
+  offsetToPosition,
+  positionToOffset,
+} from "./lsp.js";
+import { Texlab } from "./texlab.js";
 import { Tinymist } from "./tinymist.js";
 import { type DiskFile, Workdir } from "./workdir.js";
 
@@ -98,18 +108,29 @@ export class Room {
   private saveTimer: NodeJS.Timeout | undefined;
   private saving: Promise<void> = Promise.resolve();
 
-  private lsp: Tinymist | null = null;
+  /** What the tools below are for. Null while they are off. */
+  private running: Language | null = null;
+  private lsp: LanguageServer | null = null;
+  private tinymist: Tinymist | null = null;
+  private latex: LivePreview | null = null;
+  /** The state of the disk that LaTeX was last asked to compile. */
+  private compiled = -1;
   private lspTimer: NodeJS.Timeout | undefined;
   private diskTimer: NodeJS.Timeout | undefined;
   private lspRestarts: number[] = [];
   private lspFonts = "";
   private previewMain = "";
   private starting: Promise<void> = Promise.resolve();
-  preview: { port: number; key: string } | null = null;
+  preview: { key: string; port: number | null } | null = null;
   private previewState: ServerEvent & { event: "preview" } = {
     event: "preview",
     state: "starting",
     key: "",
+  };
+  private buildState: ServerEvent & { event: "build" } = {
+    event: "build",
+    running: false,
+    outdated: false,
   };
   private readonly diagnostics = new Map<string, LspDiagnostic[]>();
   private diagnosticsTimer: NodeJS.Timeout | undefined;
@@ -279,7 +300,7 @@ export class Room {
   }
 
   private scheduleTools() {
-    if (!this.lsp) return;
+    if (!this.running) return;
     this.lspTimer ??= setTimeout(() => void this.updateLsp(), LSP_AFTER_MS);
     this.diskTimer ??= setTimeout(() => {
       this.diskTimer = undefined;
@@ -298,10 +319,15 @@ export class Room {
       .filter((f) => isFontPath(f.path))
       .map((f) => `${f.path}:${f.hash}`)
       .join("\n");
+    const main = mainFile(this.doc, files)?.path ?? "";
+    if (!this.running) return;
+    if (this.running !== languageFor(main)) this.restartLanguageServer();
+    else if (this.latex) {
+      if (main !== this.previewMain || this.workdir.changes !== this.compiled) this.compileLatex();
+    }
     // Fonts are only read when the language server starts.
-    if (this.lsp && fonts !== this.lspFonts) this.restartLanguageServer();
-    else if (this.lsp && (mainFile(this.doc, files)?.path ?? "") !== this.previewMain)
-      this.startPreview();
+    else if (this.lsp && fonts !== this.lspFonts) this.restartLanguageServer();
+    else if (this.lsp && main !== this.previewMain) this.startPreview();
   }
 
   /** New files are written first: a text that uses one would not compile without it. */
@@ -316,24 +342,32 @@ export class Room {
   private flushLsp() {
     clearTimeout(this.lspTimer);
     this.lspTimer = undefined;
-    const typ = new Map<string, string>();
+    if (!this.lsp) return;
+    const open = new Map<string, string>();
     for (const f of listFiles(this.doc))
-      if (f.kind === "text" && extension(f.path) === "typ")
-        typ.set(f.path, fileText(this.doc, f.id)?.toString() ?? "");
-    this.lsp?.syncOpen(typ);
+      if (f.kind === "text" && this.isServed(f.path))
+        open.set(f.path, fileText(this.doc, f.id)?.toString() ?? "");
+    this.lsp.syncOpen(open);
+  }
+
+  /** Whether the language server knows about a file. */
+  private isServed(path: string) {
+    return this.running === "latex" ? Texlab.reads(path) : languageOf(path) === "typst";
   }
 
   // ── Language server and preview ────────────────────────────────────────
 
   startLanguageServer() {
-    if (this.lsp || this.closed || this.frozen) return;
+    if (this.running || this.closed || this.frozen) return;
     let lsp: Tinymist | null = null;
     this.starting = this.starting
       .then(async () => {
-        if (this.lsp || this.closed || this.frozen) return;
+        if (this.running || this.closed || this.frozen) return;
         const files = listFiles(this.doc);
         await this.workdir.sync(this.diskFiles(files));
-        if (this.closed || this.frozen) return;
+        if (this.running || this.closed || this.frozen) return;
+        this.running = languageFor(mainFile(this.doc, files)?.path);
+        if (this.running === "latex") return this.startLatex();
         this.lspFonts = files
           .filter((f) => isFontPath(f.path))
           .map((f) => `${f.path}:${f.hash}`)
@@ -349,11 +383,12 @@ export class Room {
           onShow: (rel, range) => this.showSource(rel, range),
           onExit: () => {
             if (this.lsp !== lsp) return;
-            this.lsp = null;
+            this.forgetTools();
             this.retryLanguageServer();
           },
         });
         this.lsp = lsp;
+        this.tinymist = lsp;
         this.previewMain = "";
         await lsp.ready;
         if (this.lsp !== lsp) return;
@@ -365,9 +400,125 @@ export class Room {
         if (this.lsp !== lsp) return;
         this.log.error({ err }, "language server did not start");
         lsp?.stop();
-        this.lsp = null;
+        this.forgetTools();
         this.retryLanguageServer();
       });
+  }
+
+  private forgetTools() {
+    this.running = null;
+    this.lsp = null;
+    this.tinymist = null;
+  }
+
+  /** Pages come from running LaTeX again and again. The language server is an extra. */
+  private startLatex() {
+    const { engines, tinymistMaxMb } = this.deps;
+    this.diagnostics.clear();
+    this.setDiagnostics("", []);
+    this.previewMain = "";
+    if (!engines.latex) {
+      this.setPreview({ event: "preview", state: "unavailable", key: randomUUID() });
+      return;
+    }
+    const key = randomUUID();
+    const latex = new LivePreview({
+      latex: engines.latex,
+      root: this.workdir.root,
+      out: `${this.workdir.root}-tex-${key.slice(0, 8)}`,
+      log: this.log,
+      onProblems: (problems) => {
+        if (this.latex !== latex) return;
+        this.diagnostics.clear();
+        const at = (line: number, character: number) => ({ line, character });
+        const files = new Map<string, LspDiagnostic[]>();
+        for (const { path, line, message, severity } of problems)
+          files.set(path, [
+            ...(files.get(path) ?? []),
+            // LaTeX only names the line.
+            {
+              range: { start: at(line, 0), end: at(line, 100_000) },
+              severity: severity === "error" ? 1 : 2,
+              message,
+            },
+          ]);
+        for (const [path, items] of files) this.setDiagnostics(path, items);
+        this.setDiagnostics("", []);
+      },
+      onState: ({ hasPages, running, outdated }) => {
+        if (this.latex !== latex) return;
+        this.buildState = { event: "build", running, outdated };
+        this.sendAll(this.buildState);
+        if (hasPages && !this.preview) this.preview = { key, port: null };
+        const state = hasPages ? "ready" : running ? "starting" : "broken";
+        // While it is being fixed, a broken document stays one.
+        if (state === this.previewState.state && this.previewState.key === key) return;
+        if (state === "starting" && this.previewState.state === "broken") return;
+        this.setPreview({ event: "preview", state, key });
+      },
+      onSource: (connection, { path, line, word }) => {
+        const file = listFiles(this.doc).find((f) => f.path === path);
+        const text = file && fileText(this.doc, file.id)?.toString();
+        if (text === undefined) return;
+        this.lastPreviewClick = connection;
+        const start = { line, character: findWord(text, line, word) };
+        this.showSource(path, { start, end: start });
+      },
+    });
+    this.latex = latex;
+    this.compileLatex();
+    if (Texlab.isInstalled(engines.paths)) this.startTexlab(tinymistMaxMb);
+  }
+
+  private startTexlab(maxMb: number) {
+    const lsp = new Texlab({
+      root: this.workdir.root,
+      paths: this.deps.engines.paths,
+      maxMb,
+      log: this.log,
+      onDiagnostics: () => {},
+      onShow: () => {},
+      onExit: () => {
+        if (this.lsp !== lsp) return;
+        this.lsp = null;
+        const now = Date.now();
+        this.lspRestarts = this.lspRestarts.filter((t) => now - t < 120_000);
+        // The preview works without it.
+        if (this.lspRestarts.length >= MAX_LSP_RESTARTS) return;
+        this.lspRestarts.push(now);
+        setTimeout(
+          () => {
+            if (this.latex && !this.lsp && !this.closed) this.startTexlab(maxMb);
+          },
+          500 * 2 ** this.lspRestarts.length,
+        );
+      },
+    });
+    this.lsp = lsp;
+    lsp.ready.then(
+      () => this.lsp === lsp && this.flushLsp(),
+      (err) => {
+        this.log.error({ err }, "texlab did not start");
+        lsp.stop();
+        if (this.lsp === lsp) this.lsp = null;
+      },
+    );
+  }
+
+  private compileLatex() {
+    const files = listFiles(this.doc);
+    const main = mainFile(this.doc, files)?.path ?? "";
+    this.previewMain = main;
+    this.compiled = this.workdir.changes;
+    if (main) this.latex?.request({ main, hasFonts: files.some((f) => isFontPath(f.path)) });
+  }
+
+  private stopTools() {
+    this.lsp?.stop();
+    void this.latex?.stop().catch((err) => this.log.warn({ err }, "cleaning up LaTeX failed"));
+    this.latex = null;
+    this.preview = null;
+    this.forgetTools();
   }
 
   /** Starts it again after a failure, a few times and with growing pauses. */
@@ -387,17 +538,14 @@ export class Room {
 
   /** Also behind the "Restart preview" button. */
   restartLanguageServer() {
-    const old = this.lsp;
-    this.lsp = null;
-    this.preview = null;
-    old?.stop();
+    this.stopTools();
     this.lspRestarts = [];
     this.setPreview({ event: "preview", state: "starting", key: randomUUID() });
     this.startLanguageServer();
   }
 
   private startPreview() {
-    const lsp = this.lsp;
+    const lsp = this.tinymist;
     const main = mainFile(this.doc)?.path ?? "";
     this.previewMain = main;
     this.preview = null;
@@ -487,15 +635,25 @@ export class Room {
       return null;
     }
     if (name === "draw") return this.draw(conn, params as Requests["draw"]["params"]);
+    const { fileId } = params as { fileId: string };
+    const file = listFiles(this.doc).find((f) => f.id === fileId);
+    const text = file && fileText(this.doc, file.id)?.toString();
+    if (!file || text === undefined) return null;
+    if (name === "format" && languageOf(file.path) === "latex") {
+      const done = await this.deps.engines.latex?.format(text);
+      return done ? { base: text, text: done } : null;
+    }
+    if (name === "reveal" && this.latex) {
+      const c = this.cursor(params as { fileId: string; pos: string });
+      await this.latex.reveal(conn.id, file.path, c.position.line);
+      return null;
+    }
     const lsp = this.lsp;
-    if (!lsp) return null;
+    // Such as a Typst figure in a LaTeX project.
+    if (!lsp || !this.isServed(file.path)) return null;
     await lsp.ready;
     if (this.lspTimer) await this.updateLsp();
     if (name === "format") {
-      const { fileId } = params as Requests["format"]["params"];
-      const file = listFiles(this.doc).find((f) => f.id === fileId);
-      const text = file && fileText(this.doc, file.id)?.toString();
-      if (!file || text === undefined) return null;
       const edits = await lsp.request<{ range: LspRange; newText: string }[] | null>(
         "textDocument/formatting",
         { textDocument: { uri: lsp.uri(file.path) }, options: { tabSize: 2, insertSpaces: true } },
@@ -558,9 +716,15 @@ export class Room {
     }
     if (name === "reveal") {
       this.scrollTarget = { connection: conn.id, until: Date.now() + 2_000 };
-      await lsp.scrollPreview(c.file.path, c.position);
+      await this.tinymist?.scrollPreview(c.file.path, c.position);
     }
     return null;
+  }
+
+  /** Someone's preview has connected. */
+  showLatex(ws: WebSocket, connection: string) {
+    if (this.latex) this.latex.attach(ws, connection);
+    else ws.close(1013, "preview not ready");
   }
 
   /** Draws code that is not part of the project, but can use its files. */
@@ -615,7 +779,8 @@ export class Room {
         bad(err);
       }
     });
-    send(conn, { event: "hello", role: conn.role, connection: conn.id, name: this.name });
+    const latex = this.deps.engines.latex !== null;
+    send(conn, { event: "hello", role: conn.role, connection: conn.id, name: this.name, latex });
     conn.ws.send(frame(SYNC, (e) => syncProtocol.writeSyncStep1(e, this.doc)));
     const present = [...this.awareness.getStates().keys()];
     if (present.length)
@@ -629,6 +794,7 @@ export class Room {
       );
     this.startLanguageServer();
     send(conn, this.previewState);
+    send(conn, this.buildState);
     send(conn, { event: "diagnostics", items: this.currentDiagnostics() });
   }
 
@@ -703,8 +869,10 @@ export class Room {
     try {
       const { main, ...target } = await this.compileTarget();
       if (!main) return;
+      const live = await this.latex?.picture(64);
       const engine = this.deps.engines.of(main);
-      const { files, title } = await engine.render("png", { ...target, main, pages: "1", ppi: 64 });
+      const { files, title } =
+        live ?? (await engine.render("png", { ...target, main, pages: "1", ppi: 64 }));
       const png = files[0];
       if (png)
         await this.deps.db
@@ -720,9 +888,7 @@ export class Room {
   // ── The end ────────────────────────────────────────────────────────────
 
   stopLanguageServer() {
-    this.lsp?.stop();
-    this.lsp = null;
-    this.preview = null;
+    this.stopTools();
     this.previewState = { event: "preview", state: "starting", key: "" };
     clearTimeout(this.lspTimer);
     this.lspTimer = undefined;
@@ -775,6 +941,9 @@ export class Room {
     this.doc.transact(() => fn(filesMap(this.doc)), author);
   }
 }
+
+/** Without a main file, a new one is expected to be Typst. */
+const languageFor = (main: string | undefined): Language => languageOf(main ?? "") ?? "typst";
 
 const sha256 = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
 
