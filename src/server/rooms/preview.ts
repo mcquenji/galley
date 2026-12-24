@@ -66,9 +66,21 @@ const SCRIPT = `
     const b = e.getBoundingClientRect();
     m.style.cssText = "left:" + b.x + "px;top:" + b.y + "px;width:" + b.width + "px;height:" + b.height + "px";
   };
+  // Tinymist resizes the pages a frame after a zoom. Until then, only the room it
+  // keeps for them, twice their height, tells how large they are going to be.
+  const next = () => {
+    const s = app()?.firstElementChild, room = parseFloat(app()?.style.height);
+    if (!s || !room) return scale();
+    return (room / 2 / s.getAttribute("data-height")) * (s.getAttribute("data-width") / main().clientWidth);
+  };
   // Where there is room, the table shows around the page.
   const fit = () => {
-    for (let i = 0; i < 40 && Math.abs(scale() - 1) > 0.02; i++) zoom(scale() > 1 ? -1 : 1);
+    for (let i = 0, stuck = 0; i < 40 && stuck < 3; i++) {
+      const now = next();
+      if (Math.abs(now - 1) < 0.02) break;
+      zoom(now > 1 ? -1 : 1);
+      stuck = next() === now ? stuck + 1 : 0;
+    }
     if (innerWidth > 500) zoom(-1);
   };
   let last = "", fresh = true;
