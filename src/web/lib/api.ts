@@ -124,7 +124,12 @@ export async function download(path: string) {
   const header = res.headers.get("content-disposition") ?? "";
   const encoded = /filename\*=UTF-8''([^;]+)/.exec(header)?.[1];
   const name = encoded ? decodeURIComponent(encoded) : "document";
-  const url = URL.createObjectURL(await res.blob());
+  saveAs(await res.blob(), name);
+  return name;
+}
+
+export function saveAs(data: Blob, name: string) {
+  const url = URL.createObjectURL(data);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -132,7 +137,6 @@ export async function download(path: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return name;
 }
 
 export const messageOf = (e: unknown) =>

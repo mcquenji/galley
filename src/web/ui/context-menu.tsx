@@ -60,6 +60,7 @@ export function ContextMenu<T>({
     // A right click elsewhere closes this menu and opens the one over there. Everything
     // else is inert until then, so the page itself has to listen.
     const again = (e: MouseEvent) => {
+      if (e.shiftKey && e.button === 2) return close();
       e.preventDefault();
       e.stopPropagation();
       if ((e.target as Element).closest("[role=menu]")) return;

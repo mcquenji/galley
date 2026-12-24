@@ -69,8 +69,11 @@ export function Library() {
     { parentId: string | null } | { folder: Folder } | null
   >(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: arriving somewhere closes the menu
-  useEffect(() => setNavOpen(false), [folderId, view]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: arriving somewhere ends the search
+  useEffect(() => {
+    setNavOpen(false);
+    setQuery("");
+  }, [folderId, view]);
 
   const folders = data?.folders ?? [];
   const folder = folders.find((f) => f.id === folderId) ?? null;
@@ -480,6 +483,7 @@ function Account({ name, id, compact }: { name: string; id: string; compact?: bo
           <MenuSection
             aria-label="Appearance"
             selectionMode="single"
+            disallowEmptySelection
             selectedKeys={[theme]}
             onSelectionChange={(k) => setTheme([...k][0] as Theme)}
           >

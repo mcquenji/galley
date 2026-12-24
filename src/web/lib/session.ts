@@ -15,6 +15,7 @@ import {
   type ServerEvent,
   SYNC,
 } from "../../shared/protocol";
+import { ApiError, api } from "./api";
 import { personColor } from "./format";
 
 export interface Peer {
@@ -174,14 +175,16 @@ export class Session {
   // ── Connection ─────────────────────────────────────────────────────────
 
   private connect() {
-    if (this.stopped) return;
+    if (this.stopped || this.state.closed) return;
     const url = new URL(`/api/projects/${this.id}/socket`, window.location.href);
     url.protocol = url.protocol.replace("http", "ws");
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     this.answered = false;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
       this.retry = 0;
       this.set({ status: "online" });
       this.send(SYNC, (e) => syncProtocol.writeSyncStep1(e, this.doc));
@@ -207,7 +210,20 @@ export class Session {
       this.set({ status: "offline" });
       const wait = Math.min(10_000, 400 * 2 ** this.retry++) * (0.7 + Math.random() * 0.6);
       this.timer = window.setTimeout(() => this.connect(), wait);
+      if (!opened) void this.explain(this.retry);
     };
+  }
+
+  /** A socket that is turned away does not say why. Without access, trying again is no use. */
+  private async explain(attempt: number) {
+    const e = await api.get(`/projects/${this.id}`).then(
+      () => null,
+      (e) => e,
+    );
+    if (this.stopped || this.ws || this.retry !== attempt) return;
+    if (!(e instanceof ApiError) || ![401, 403, 404].includes(e.status)) return;
+    window.clearTimeout(this.timer);
+    this.set({ closed: e.message });
   }
 
   private reconnectNow = () => {

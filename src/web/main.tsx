@@ -101,6 +101,15 @@ declare module "@tanstack/react-router" {
   }
 }
 
+// A file that misses its target would open in place of Galley.
+window.addEventListener("dragover", (e) => {
+  if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files")) return;
+  // The source takes files without saying so beforehand.
+  if ((e.target as Element).closest?.("[contenteditable=true], input")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "none";
+});
+
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

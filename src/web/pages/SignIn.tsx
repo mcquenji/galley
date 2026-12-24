@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { messageOf, providersQuery } from "../lib/api";
 import { signIn } from "../lib/auth";
 import { Button, Notice, Register } from "../ui/controls";
@@ -24,6 +24,12 @@ export function SignIn() {
   const [error, setError] = useState<string | null>(
     search.error ? (ERRORS[search.error] ?? "Signing in didn't work. Try again.") : null,
   );
+  // Going back from the provider shows this page as it was left, with its buttons off.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => e.persisted && setBusy(null);
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, []);
   // An app's connection request arrives here with its parameters; the auth
   // client carries them along, so signing in continues at the consent page.
   const start = async (provider: string) => {

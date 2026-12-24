@@ -27,9 +27,20 @@ import {
   isFontPath,
   isImagePath,
 } from "../../shared/doc";
+import { messageOf } from "../lib/api";
 import type { Peer } from "../lib/session";
 import { ContextMenu, useContextMenu } from "../ui/context-menu";
-import { Avatar, Button, cx, Field, IconButton, Item, MenuList, Sheet } from "../ui/controls";
+import {
+  Avatar,
+  Button,
+  cx,
+  Field,
+  IconButton,
+  Item,
+  MenuList,
+  Sheet,
+  toast,
+} from "../ui/controls";
 import { dragged } from "./dragged";
 import { canInsert } from "./insert";
 
@@ -150,7 +161,8 @@ export function FileTree({
             e.currentTarget.removeAttribute("data-over");
             const from = e.dataTransfer.getData(DRAG_TYPE);
             const to = join(folder, baseName(from));
-            if (from && from !== to) void actions.move(from, to);
+            if (from && from !== to)
+              actions.move(from, to).catch((e) => toast(messageOf(e), "error"));
             else if (e.dataTransfer.files.length)
               void actions.upload(folder, [...e.dataTransfer.files]);
           },
@@ -213,7 +225,8 @@ export function FileTree({
             "group flex items-center rounded-control data-over:outline-2 data-over:outline-cyan",
             n.file && n.file.id === current ? "bg-cyan-tint" : "hover:bg-hover",
           )}
-          {...(n.file ? {} : drop(n.path))}
+          // Between the files of a folder is inside of it.
+          {...drop(n.file ? dirName(n.path) : n.path)}
         >
           <button
             type="button"

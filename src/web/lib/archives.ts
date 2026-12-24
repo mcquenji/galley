@@ -1,5 +1,5 @@
 import { strFromU8, unzipSync, zipSync } from "fflate";
-import { baseName, extension, guessMainOf } from "../../shared/doc";
+import { baseName, dirName, extension, guessMainOf, resolvePath } from "../../shared/doc";
 
 /** A project that was found in an archive. */
 export interface Found {
@@ -50,6 +50,8 @@ export function readProjects(name: string, data: Uint8Array): Found[] {
       folder[p.slice(i + 1)] = files[p] as Uint8Array<ArrayBuffer>;
       inside.set(p.slice(0, i), folder);
     }
+    // Files that use something outside of their folder show that the project is larger than it.
+    if (typ.some((p) => reachesOut(p, files))) return [project(name, files, typ)];
     // A folder around everything says no more than the archive's name, unless it is one of many.
     const only = inside.size === 1 && paths.every((p) => p.includes("/"));
     const found = [...inside].flatMap(([folder, f]) => read(only ? name : folder, f, depth));
@@ -62,6 +64,15 @@ export function readProjects(name: string, data: Uint8Array): Found[] {
   return read(title(name), unzip(data), 0);
 }
 type Files = Record<string, Uint8Array<ArrayBuffer>>;
+
+/** Whether a Typst file uses one that is not in the same top folder. */
+const reachesOut = (path: string, files: Files) =>
+  [...strFromU8(files[path] as Uint8Array).matchAll(/"((?:\.\.?)?\/[^"\n]+)"/g)].some(
+    ([, written = ""]) => {
+      const target = resolvePath(dirName(path), written);
+      return target && files[target] && target.split("/")[0] !== path.split("/")[0];
+    },
+  );
 
 /** The name of an archive, without what browsers add to a second download. */
 const title = (path: string) =>

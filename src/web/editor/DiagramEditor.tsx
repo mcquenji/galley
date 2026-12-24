@@ -1,6 +1,9 @@
+import { useBlocker } from "@tanstack/react-router";
+import { toHexString } from "lib0/buffer";
+import { digest } from "lib0/hash/sha256";
 import { useEffect, useRef, useState } from "react";
 import { baseName } from "../../shared/doc";
-import { request } from "../lib/api";
+import { request, saveAs } from "../lib/api";
 import { useDark } from "../lib/theme";
 import { Button, Register, toast } from "../ui/controls";
 
@@ -15,13 +18,17 @@ export const EMPTY_DIAGRAM =
 export function DiagramEditor({
   path,
   source,
+  hash,
   save,
   onClose,
 }: {
   path: string;
   /** Address of the current SVG. */
   source: string;
-  save: (svg: Blob) => Promise<void>;
+  /** Of the current SVG. */
+  hash: string;
+  /** `replaces`: hashes of what this editor opened or saved. Anything else is someone else's work. */
+  save: (svg: Blob, replaces: string[]) => Promise<void>;
   onClose: () => void;
 }) {
   const dark = useDark();
@@ -30,9 +37,20 @@ export function DiagramEditor({
   const [state, setState] = useState<"opening" | "saved" | "changed" | "saving" | "failed">(
     "opening",
   );
+  /** What could not be saved. */
+  const [draft, setDraft] = useState<Blob | null>(null);
   const live = useRef({ save, onClose });
   live.current = { save, onClose };
   const done = useRef<() => void>(() => {});
+  const unsaved = useRef<() => boolean>(() => false);
+  useBlocker({
+    shouldBlockFn: () =>
+      unsaved.current() &&
+      !window.confirm(
+        "The last changes to this diagram have not been saved. If you leave now, they are lost.\n\nLeave anyway?",
+      ),
+    enableBeforeUnload: () => unsaved.current(),
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: opened once; saving changes the address
   useEffect(() => {
@@ -42,6 +60,10 @@ export function DiagramEditor({
     let busy = false;
     let leaving = false;
     let gone = false;
+    unsaved.current = () => dirty || busy;
+    let base = hash;
+    /** Saved perhaps, if only the answer got lost. */
+    let tried: string[] = [];
     const post = (m: object) => frame.current?.contentWindow?.postMessage(JSON.stringify(m), "*");
     const load = request("GET", source.replace(/^\/api/, ""))
       .then((r) => r.text())
@@ -58,29 +80,37 @@ export function DiagramEditor({
       post({ action: "export", format: "xmlsvg" });
       patience = window.setTimeout(() => failed("draw.io did not answer."), 20_000);
     };
-    const failed = (why: string) => {
+    const failed = (why: string, draft: Blob | null = null) => {
       busy = false;
       dirty = true;
       leaving = false;
       if (gone) return;
       setState("failed");
+      setDraft(draft);
       toast(`The diagram could not be saved. ${why}`, "error");
     };
     const store = async (data: string) => {
       window.clearTimeout(patience);
+      let file: Blob | null = null;
       try {
         // "data:image/svg+xml;base64,…"
         const svg = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) =>
           c.charCodeAt(0),
         );
-        await live.current.save(new Blob([svg], { type: "image/svg+xml" }));
+        file = new Blob([svg], { type: "image/svg+xml" });
+        const next = toHexString(digest(svg));
+        const replaces = [base, ...tried];
+        tried = [...tried, next].slice(-50);
+        await live.current.save(file, replaces);
+        base = next;
+        tried = [];
         busy = false;
         if (gone) return;
         setState(dirty ? "changed" : "saved");
         if (dirty) exportNow();
         else if (leaving) live.current.onClose();
       } catch (e) {
-        failed((e as Error).message);
+        failed((e as Error).message, file);
       }
     };
     const listen = (e: MessageEvent) => {
@@ -159,6 +189,11 @@ export function DiagramEditor({
         {state === "failed" && (
           <Button look="quiet" onPress={onClose}>
             Close without saving
+          </Button>
+        )}
+        {state === "failed" && draft && (
+          <Button look="quiet" onPress={() => saveAs(draft, baseName(path))}>
+            Download a copy
           </Button>
         )}
         <Button

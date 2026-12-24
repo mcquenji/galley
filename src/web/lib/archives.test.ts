@@ -39,6 +39,14 @@ describe("archives from typst.app", () => {
     ).toEqual(both);
     expect(brief("data.zip", zip({ "One.zip": zip(one), "Two.zip": zip(two) }))).toEqual(both);
   });
+  test("keeps a project together whose main file is in a folder", () => {
+    for (const cover of ["../cover.png", "/cover.png"]) {
+      const files = { "src/main.typ": `#image("${cover}")`, "cover.png": "x", "b/c.typ": "" };
+      expect(brief("Book.zip", zip(files))).toEqual([
+        ["Book", ["b/c.typ", "cover.png", "src/main.typ"], "src/main.typ"],
+      ]);
+    }
+  });
   test("asks for the main file only if it is not clear", () => {
     const found = (files: Record<string, string>) => readProjects("p.zip", zip(files))[0];
     expect(found({ "main.typ": "", "b.typ": "" })?.choices).toEqual([]);

@@ -188,52 +188,60 @@ export class Versions {
     for (const f of Object.values(v.manifest.files))
       if (f.kind === "text" && !texts.has(f.hash ?? ""))
         throw new Error("a version is missing its text");
-    // From the check to the edit nothing else runs, so the backup has everything.
+    await this.keeping(room, by.label, () => {
+      const current = new Map(listFiles(room.doc).map((f) => [f.path, f]));
+      const textOf = (f: ManifestFile) =>
+        new TextDecoder("utf-8", { ignoreBOM: true }).decode(texts.get(f.hash ?? ""));
+      let added = 0;
+      for (const [path, f] of Object.entries(v.manifest.files))
+        if (f.kind === "text")
+          added += addedBytes(room.text(current.get(path)?.id ?? ""), textOf(f));
+      room.edit(
+        new Edit(by),
+        (files) => {
+          for (const [path, f] of Object.entries(v.manifest.files)) {
+            const now = current.get(path);
+            const text = f.kind === "text" ? textOf(f) : "";
+            if (now && now.kind === f.kind) {
+              current.delete(path);
+              if (f.kind === "text") {
+                const t = room.text(now.id);
+                if (t) setText(t, text);
+              } else if (f.kind === "blob") {
+                files.get(now.id)?.set("hash", f.hash);
+                files.get(now.id)?.set("size", f.size);
+              }
+              continue;
+            }
+            if (f.kind === "text") files.set(randomUUID(), newEntry(path, { kind: "text", text }));
+            else if (f.kind === "folder")
+              files.set(randomUUID(), newEntry(path, { kind: "folder" }));
+            else
+              files.set(
+                randomUUID(),
+                newEntry(path, { kind: "ref", hash: f.hash ?? "", size: f.size ?? 0 }),
+              );
+          }
+          for (const f of current.values()) files.delete(f.id);
+          const main = listFiles(room.doc).find((f) => f.path === v.manifest.main);
+          if (main) metaMap(room.doc).set("main", main.id);
+        },
+        added,
+      );
+    });
+    const when = v.createdAt.slice(0, 16).replace("T", " ");
+    return this.create(room, "restore", `Restored: ${v.name ?? `${when} UTC`}`, by.label);
+  }
+
+  /** Makes a change of which the history keeps the state before. */
+  async keeping(room: Room, label: string, change: () => void) {
     for (let tries = 1; ; tries++) {
-      const backup = await this.store(room, "auto", null, { by: by.label });
-      if (backup.checksum === snapshot(room.doc).checksum) break;
+      const backup = await this.store(room, "auto", null, { by: label });
+      // From the check to the change nothing else runs, so the backup has everything.
+      if (backup.checksum === snapshot(room.doc).checksum) return change();
       if (tries === 5)
         throw new UserError(409, "Others are typing right now. Try again in a moment.");
     }
-    const current = new Map(listFiles(room.doc).map((f) => [f.path, f]));
-    const textOf = (f: ManifestFile) =>
-      new TextDecoder("utf-8", { ignoreBOM: true }).decode(texts.get(f.hash ?? ""));
-    let added = 0;
-    for (const [path, f] of Object.entries(v.manifest.files))
-      if (f.kind === "text") added += addedBytes(room.text(current.get(path)?.id ?? ""), textOf(f));
-    room.edit(
-      new Edit(by),
-      (files) => {
-        for (const [path, f] of Object.entries(v.manifest.files)) {
-          const now = current.get(path);
-          const text = f.kind === "text" ? textOf(f) : "";
-          if (now && now.kind === f.kind) {
-            current.delete(path);
-            if (f.kind === "text") {
-              const t = room.text(now.id);
-              if (t) setText(t, text);
-            } else if (f.kind === "blob") {
-              files.get(now.id)?.set("hash", f.hash);
-              files.get(now.id)?.set("size", f.size);
-            }
-            continue;
-          }
-          if (f.kind === "text") files.set(randomUUID(), newEntry(path, { kind: "text", text }));
-          else if (f.kind === "folder") files.set(randomUUID(), newEntry(path, { kind: "folder" }));
-          else
-            files.set(
-              randomUUID(),
-              newEntry(path, { kind: "ref", hash: f.hash ?? "", size: f.size ?? 0 }),
-            );
-        }
-        for (const f of current.values()) files.delete(f.id);
-        const main = listFiles(room.doc).find((f) => f.path === v.manifest.main);
-        if (main) metaMap(room.doc).set("main", main.id);
-      },
-      added,
-    );
-    const when = v.createdAt.slice(0, 16).replace("T", " ");
-    return this.create(room, "restore", `Restored: ${v.name ?? `${when} UTC`}`, by.label);
   }
 
   /** Before an agent starts changing things, keep what was there. */

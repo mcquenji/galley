@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Copy } from "lucide-react";
 import { api, messageOf, queryClient } from "../lib/api";
 import { ago, date } from "../lib/format";
-import { Button, IconButton, Notice, toast } from "../ui/controls";
+import { Button, copyText, IconButton, Notice, toast } from "../ui/controls";
 
 interface Connection {
   clientId: string;
@@ -23,7 +23,7 @@ function Copyable({ label, value }: { label: string; value: string }) {
         </code>
         <IconButton
           label={`Copy ${label.toLowerCase()}`}
-          onPress={() => void navigator.clipboard.writeText(value).then(() => toast("Copied"))}
+          onPress={() => void copyText(value, "Copied")}
         >
           <Copy />
         </IconButton>

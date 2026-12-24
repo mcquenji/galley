@@ -17,18 +17,26 @@ export interface Open {
 }
 
 /** A figure in a shared file. Its place is kept while others type above it. */
-export function useFigure(session: Session, fileId: string, at: number) {
+export function useFigure(
+  session: Session,
+  fileId: string,
+  at: number,
+  /** Someone else changed the figure. */
+  onOthers: (before: Figure, now: Figure) => void,
+) {
+  const others = useRef(onOthers);
+  others.current = onOthers;
   const text = session.text(fileId);
   const history = session.undoManager(fileId);
   const [open, setOpen] = useState<Open | null>(null);
   const [steps, setSteps] = useState({ undo: 0, redo: 0 });
   const place = useRef<{ from: Y.RelativePosition; to: Y.RelativePosition } | null>(null);
   /** What was undone before the figure was opened is not this editor's business. */
-  const floor = useRef(0);
+  const floor = useRef({ undo: 0, redo: 0 });
 
   useEffect(() => {
     if (!text || !history) return;
-    floor.current = history.undoStack.length;
+    floor.current = { undo: history.undoStack.length, redo: history.redoStack.length };
     history.stopCapturing();
     const found = figuresIn(text.toString()).find((f) => f.from === at);
     place.current = found
@@ -38,7 +46,8 @@ export function useFigure(session: Session, fileId: string, at: number) {
         }
       : null;
     let last: Open | null = null;
-    const read = () => {
+    let known: Figure | null = null;
+    const read = (_?: unknown, by?: Y.Transaction) => {
       const offset = (p: Y.RelativePosition | undefined) =>
         p && Y.createAbsolutePositionFromRelativePosition(p, session.doc)?.index;
       const from = offset(place.current?.from);
@@ -52,14 +61,22 @@ export function useFigure(session: Session, fileId: string, at: number) {
           ? last.source
           : figuresIn(doc).find((f) => f.from === from)?.source;
       if (!source) return setOpen(last ? { ...last, before, code, figure: null } : null);
-      last = { before, code, source, figure: readFigure(code, source) };
+      const figure = readFigure(code, source);
+      if (figure) {
+        if (by?.origin === session && known) others.current(known, figure);
+        known = figure;
+      }
+      last = { before, code, source, figure };
       setOpen(last);
     };
-    const count = () =>
+    const count = () => {
+      // A new edit throws away what could be redone from before.
+      floor.current.redo = Math.min(floor.current.redo, history.redoStack.length);
       setSteps({
-        undo: Math.max(0, history.undoStack.length - floor.current),
-        redo: history.redoStack.length,
+        undo: Math.max(0, history.undoStack.length - floor.current.undo),
+        redo: history.redoStack.length - floor.current.redo,
       });
+    };
     read();
     count();
     text.observe(read);

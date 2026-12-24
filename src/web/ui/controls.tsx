@@ -311,6 +311,16 @@ const queue = new ToastQueue<Message>({ maxVisibleToasts: 3 });
 export const toast = (text: string, tone: Message["tone"] = "info") =>
   void queue.add({ text, tone }, { timeout: tone === "error" ? 9_000 : 5_000 });
 
+/** Copies a text, and says whether that worked. */
+export async function copyText(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    toast("The browser did not allow copying.", "error");
+  }
+}
+
 export function Toasts() {
   return (
     <ToastRegion
