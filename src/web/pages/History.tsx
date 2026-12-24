@@ -6,9 +6,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Bookmark, Bot, Download, Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { extension, type Manifest } from "../../shared/doc";
+import { languageOf, type Manifest } from "../../shared/doc";
 import type { VersionInfo } from "../../shared/protocol";
 import { typstSyntax } from "../editor/language";
+import { latexSyntax } from "../editor/latex-language";
 import {
   api,
   download,
@@ -425,7 +426,9 @@ function Diff({ project, change: c }: { project: string; change: Change }) {
           EditorView.lineWrapping,
           lineNumbers(),
           bracketMatching(),
-          extension(c.path) === "typ" ? typstSyntax() : [],
+          { typst: typstSyntax, latex: latexSyntax, none: () => [] }[
+            languageOf(c.path) ?? "none"
+          ](),
           EditorView.theme({ ".cm-content": { paddingBlock: "4px" }, "&": { height: "auto" } }),
           unifiedMergeView({
             original: before,

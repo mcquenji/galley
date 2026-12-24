@@ -3,9 +3,12 @@ import * as Y from "yjs";
 import { filesMap, guessMainOf, mainFile, metaMap } from "./doc.js";
 import {
   activeSource,
+  bodyOf,
+  escapeLatex,
   hasDocumentClass,
   headingsOf,
   packagesOf,
+  preambleEnd,
   programOf,
   referencesIn,
   titleOf,
@@ -88,4 +91,22 @@ test("the main file can be LaTeX, but Typst comes first", () => {
   );
   expect(guess({ "a.tex": "x" })).toBe(null);
   expect(guess({ "main.tex": whole, "figures/f.typ": "" })).toBe("main.tex");
+});
+
+test("lines for the preamble go below the packages", () => {
+  const at = (text: string) => {
+    const n = preambleEnd(text);
+    return n === null ? null : `${text.slice(0, n)}|${text.slice(n)}`;
+  };
+  expect(at("\\documentclass{a}\n\\usepackage[\n  x\n]{b}\n\\title{c}\n\\begin{document}")).toBe(
+    "\\documentclass{a}\n\\usepackage[\n  x\n]{b}|\n\\title{c}\n\\begin{document}",
+  );
+  expect(at("\\documentclass{a} % x\n\\begin{document}")).toBe(
+    "\\documentclass{a} % x|\n\\begin{document}",
+  );
+  expect(at("\\documentclass{a}\\begin{document}")).toBe("\\documentclass{a}|\\begin{document}");
+  expect(at("Only text")).toBe(null);
+  expect(bodyOf("Only text")).toEqual({ from: 0, to: 9 });
+  expect(bodyOf("\\documentclass{a}")).toBe(null);
+  expect(escapeLatex("50% & {a}_b \\")).toBe("50\\% \\& \\{a\\}\\_b \\textbackslash{}");
 });

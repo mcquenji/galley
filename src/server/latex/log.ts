@@ -15,7 +15,7 @@ const OVERFULL = 5;
 
 /** Follow-ups, and what a writer can do nothing about. */
 const NOISE =
-  /^(?:Emergency stop|==> Fatal error|Label\(s\) may have changed|There were (?:undefined|multiply-defined)|Shell escape feature is not enabled|Rerun |Please (?:re)?run |Citation\(s\) may have changed|Some font shapes|Font shape|Size substitutions|Command .* invalid in math mode on input|Unused global option)/i;
+  /^(?:Emergency stop|==> Fatal error|Label\(s\) may have changed|There were (?:undefined|multiply-defined)|Shell escape (?:feature is not enabled|disabled)|Rerun |Please (?:re)?run |Citation\(s\) may have changed|Some font shapes|Font shape|Size substitutions|Command .* invalid in math mode on input|Unused global option)/i;
 
 /**
  * Finds the errors and warnings in TeX's log. TeX says in which line something
@@ -106,7 +106,7 @@ export function readLog(
         .trim();
       add({
         path: here(),
-        line: at ? Number(at[1]) - 1 : 0,
+        line: at && readingOwn() ? Number(at[1]) - 1 : 0,
         severity: "warning",
         message: warning[1] && !NOISE.test(message) ? `${warning[1]}: ${message}` : message,
       });
@@ -118,7 +118,7 @@ export function readLog(
       if (Number(box[1]) > OVERFULL)
         add({
           path: here(),
-          line: Number(box[2]) - 1,
+          line: readingOwn() ? Number(box[2]) - 1 : 0,
           severity: "warning",
           message: `Sticks out into the margin by ${Math.round(Number(box[1]))} pt.`,
         });

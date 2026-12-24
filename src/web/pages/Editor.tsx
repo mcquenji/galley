@@ -1,4 +1,4 @@
-import { Text } from "@codemirror/state";
+import { type EditorState, Text, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
@@ -60,23 +60,29 @@ import {
   isDiagramPath,
   isFontPath,
   isImagePath,
+  isTextPath,
   type Language,
   languageOf,
   resolvePath,
 } from "../../shared/doc";
+import { becomesPdf, graphicFolders, graphicOf, sourceOfGraphic } from "../../shared/figures";
 import type { Diagnostic } from "../../shared/protocol";
 import { DiagramPreview } from "../diagram/DiagramPreview";
 import {
   CodeEditor,
   insertAssets,
+  insertAssetsBelow,
   insertText,
+  MARKS,
   offsetAt,
   prefixLines,
   wrap,
 } from "../editor/CodeEditor";
 import { DiagramEditor, EMPTY_DIAGRAM } from "../editor/DiagramEditor";
 import { type FileActions, FileTree, join } from "../editor/FileTree";
-import { type Asset, below, canInsert, insertionBelow } from "../editor/insert";
+import { type Asset, below, canInsert } from "../editor/insert";
+import { belowLatex } from "../editor/insert-latex";
+import { toggleHeading, toggleList } from "../editor/latex-edit";
 import { NewDiagram, type NewKind } from "../editor/NewDiagram";
 import { Outline } from "../editor/Outline";
 import { PreviewPane } from "../editor/PreviewPane";
@@ -155,6 +161,8 @@ function Editor({ session }: { session: Session }) {
   const readOnly = state.role === "viewer";
   const { files, main, diagnostics } = state;
   const file = files.find((f) => f.id === chosen && f.kind !== "folder") ?? main;
+  /** What the open file is written in, if it is part of a document. */
+  const language = file?.kind === "text" ? languageOf(file.path) : null;
 
   useEffect(() => {
     document.title = state.name ? `${state.name} - Galley` : "Galley";
@@ -253,7 +261,7 @@ function Editor({ session }: { session: Session }) {
   const { data: settings } = useQuery(settingsQuery);
   const tidyOnSave = (fileId: string) => {
     const f = files.find((x) => x.id === fileId);
-    if (!settings?.formatOnSave || readOnly || !f || extension(f.path) !== "typ") return;
+    if (!settings?.formatOnSave || readOnly || !f || !languageOf(f.path)) return;
     // Quietly: nobody asked for it right now, and the next save tries again.
     return tidy(session, fileId).catch(() => {});
   };
@@ -314,8 +322,18 @@ function Editor({ session }: { session: Session }) {
     for (let i = 0; i < 100 && !session.text(fileId); i++)
       await new Promise((r) => setTimeout(r, 50));
   };
+  /** Where the paths in a LaTeX document start, whichever file of it they are in. */
+  const latexMain = main && languageOf(main.path) === "latex" ? main : file;
+  const fromMain = (path: string) => {
+    const here = latexMain ? dirName(latexMain.path).split("/").filter(Boolean) : [];
+    const there = path.split("/");
+    let same = 0;
+    while (same < here.length && here[same] === there[same]) same++;
+    return [...here.slice(same).map(() => ".."), ...there.slice(same)].join("/");
+  };
   /** A path as the open file has to write it. */
   const relative = (path: string, from = file) => {
+    if (from && languageOf(from.path) === "latex") return fromMain(path);
     const here = from ? dirName(from.path) : "";
     return !here ? path : path.startsWith(`${here}/`) ? path.slice(here.length + 1) : `/${path}`;
   };
@@ -330,10 +348,14 @@ function Editor({ session }: { session: Session }) {
   };
   const uploadAssets = async (list: File[]) => {
     const made = await upload(list.every((f) => isImagePath(f.name)) ? "images" : "", list);
-    const typ = made.filter((f) => extension(f.path) === "typ");
-    await Promise.all(typ.map((f) => arrived(f.id)));
+    const texts = made.filter((f) => isTextPath(f.path));
+    await Promise.all(texts.map((f) => arrived(f.id)));
     if (made.some((f) => isFontPath(f.path)))
-      toast('The font is in the project. Use it by its name: #set text(font: "…")');
+      toast(
+        language === "latex"
+          ? "The font is in the project. Use it with the fontspec package: \\setmainfont{…}"
+          : 'The font is in the project. Use it by its name: #set text(font: "…")',
+      );
     return made.map((f) => assetOf(f));
   };
   /** Puts files at the cursor, unless the user went to another file while they were being made. */
@@ -358,10 +380,10 @@ function Editor({ session }: { session: Session }) {
     const asset = target && assetAt(path, target);
     if (g && target?.id && asset && text != null) {
       const at = (doc: Text) => offsetAt(doc, g);
-      if (below(text, at(Text.of(text.split("\n")))) !== null)
+      const place = languageOf(target.path) === "latex" ? belowLatex : below;
+      if (place(text, at(Text.of(text.split("\n")))) !== null)
         return open(target.id, (v) => {
-          const spec = insertionBelow(v.state, at(v.state.doc), [asset]);
-          if (spec) v.dispatch(spec);
+          insertAssetsBelow(v, at(v.state.doc), [asset]);
           return v.state.selection.main.head;
         });
     }
@@ -378,11 +400,23 @@ function Editor({ session }: { session: Session }) {
     };
     input.click();
   };
+  /** In LaTeX, two figures of the same name would end up as the same PDF. */
+  const free = (path: string) =>
+    freeName(
+      files.concat(
+        main && languageOf(main.path) === "latex"
+          ? files
+              .filter((f) => becomesPdf(f.path) && graphicOf(f.path) === graphicOf(path))
+              .map((f) => ({ ...f, path }))
+          : [],
+      ),
+      path,
+    );
   const newDiagram = async (kind: NewKind, folder: string, insert: boolean) => {
     setPicking(null);
     const put = (path: string, text?: string) => insertHere([{ path: relative(path), text }]);
     if (kind && "pkg" in kind) {
-      const path = freeName(files, join(insert ? "figures" : folder, `${kind.stem}.typ`));
+      const path = free(join(insert ? "figures" : folder, `${kind.stem}.typ`));
       try {
         const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
           path,
@@ -398,7 +432,7 @@ function Editor({ session }: { session: Session }) {
     }
     try {
       if (kind) {
-        const path = freeName(files, join(folder, `diagram.${kind.endings[0]}`));
+        const path = free(join(folder, `diagram.${kind.endings[0]}`));
         const r = await api.post<{ id: string }>(`/projects/${id}/files`, {
           path,
           text: kind.example,
@@ -407,7 +441,7 @@ function Editor({ session }: { session: Session }) {
         return openSource(r.id);
       }
       const empty = new Blob([EMPTY_DIAGRAM], { type: "image/svg+xml" });
-      const r = await add(join(folder, "diagram.drawio.svg"), empty);
+      const r = await add(free(join(folder, "diagram.drawio.svg")), empty);
       if (insert) put(r.path);
       setDiagram(r.id);
     } catch (e) {
@@ -421,8 +455,28 @@ function Editor({ session }: { session: Session }) {
   };
   /** The file that a path in the open file means. */
   const fileAt = (written: string) => {
+    if (language === "latex") return pictureAt(written);
     const path = resolvePath(file ? dirName(file.path) : "", written);
     return files.find((f) => f.path === path);
+  };
+  /** What a picture in a LaTeX document is made from. */
+  const pictureAt = (written: string) => {
+    if (!latexMain) return;
+    const paths = new Set(files.filter((f) => f.kind !== "folder").map((f) => f.path));
+    for (const folder of graphicFolders(
+      latexMain.path,
+      session.text(latexMain.id)?.toString() ?? "",
+    )) {
+      const wanted = resolvePath(folder, written);
+      const source = wanted && sourceOfGraphic(wanted, paths);
+      if (source) return files.find((f) => f.path === source);
+    }
+  };
+  const madeFrom = (written: string) => {
+    const path = pictureAt(written)?.path;
+    if (!path) return null;
+    if (extension(path) === "typ") return "figure";
+    return isDiagramPath(path) || diagramSource(path) ? "diagram" : null;
   };
   const openDiagram = (written: string) => {
     const found = fileAt(written);
@@ -436,12 +490,15 @@ function Editor({ session }: { session: Session }) {
     return f && at !== null ? { file: f.id, at } : null;
   };
   const openFigure = (where: number | string) => {
-    if (typeof where === "string") return setFigure(figureIn(where));
+    if (typeof where === "string") {
+      const drawn = figureIn(where);
+      const source = !drawn && fileAt(where);
+      return source ? openSource(source.id) : setFigure(drawn);
+    }
     const text = (file && session.text(file.id)?.toString()) ?? "";
     const found = drawnIn(text).find((f) => f.from <= where && where <= f.to);
     if (file && found) setFigure({ file: file.id, at: found.from });
   };
-  const isTyp = file?.kind === "text" && extension(file.path) === "typ";
   const actions: FileActions = {
     open: (fileId) => open(fileId),
     create: async (path, folder) => {
@@ -453,7 +510,7 @@ function Editor({ session }: { session: Session }) {
     },
     diagram: (folder) => setPicking({ folder, insert: false }),
     insert:
-      isTyp && !readOnly
+      language && !readOnly
         ? (f) => {
             setPane("write");
             if (view.current) insertAssets(view.current, undefined, [assetOf(f)]);
@@ -493,6 +550,11 @@ function Editor({ session }: { session: Session }) {
   );
   const copyCode = () => {
     if (!file || !written) return;
+    if (main && languageOf(main.path) === "latex")
+      return void copyText(
+        `\\includegraphics[width=\\linewidth]{${graphicOf(fromMain(file.path))}}\n`,
+        "Copied. Paste it where the diagram belongs.",
+      );
     void copyText(
       `${importOf(written)}\n#${callOf(written, `/${file.path}`)}\n`,
       "Copied. Paste it where the diagram belongs.",
@@ -551,7 +613,7 @@ function Editor({ session }: { session: Session }) {
         readOnly={readOnly}
         actions={actions}
       />
-      {file?.kind === "text" && extension(file.path) === "typ" && (
+      {file && language && (
         <Outline session={session} file={file} onOpen={(at) => open(file.id, () => at)} />
       )}
     </div>
@@ -567,6 +629,17 @@ function Editor({ session }: { session: Session }) {
       onProblem={setBroken}
     />
   );
+  const mark = (kind: "bold" | "italic" | "math") =>
+    view.current && language && wrap(view.current, ...MARKS[language][kind]);
+  /** Typst marks the beginning of lines, and LaTeX puts commands around them. */
+  const lines = (marker: string, latex: (state: EditorState) => TransactionSpec | null) => {
+    const v = view.current;
+    if (!v) return;
+    if (language !== "latex") return prefixLines(v, marker);
+    const spec = latex(v.state);
+    if (spec) v.dispatch(spec);
+    v.focus();
+  };
   const code = (
     <section aria-label="Source" className="flex h-full min-w-0 flex-col bg-surface">
       <div className="flex h-11 shrink-0 items-center border-b border-line pr-1.5 pl-1.5 pointer-coarse:h-12">
@@ -584,7 +657,7 @@ function Editor({ session }: { session: Session }) {
         <span className="min-w-0 flex-1 truncate px-1.5 text-sm font-medium">{file?.path}</span>
         {readOnly && <span className="px-2 text-sm text-muted">View only</span>}
         {written && (
-          <Tool label="Copy the Typst code for this diagram" run={copyCode}>
+          <Tool label="Copy the code that shows this diagram" run={copyCode}>
             <Copy />
           </Tool>
         )}
@@ -593,23 +666,23 @@ function Editor({ session }: { session: Session }) {
             Done
           </Button>
         )}
-        {isTyp && !readOnly && view && (
+        {language && !readOnly && view && (
           <div role="toolbar" aria-label="Write" className="flex">
             {wide && (
               <>
-                <Tool label="Bold (Ctrl+B)" run={() => view.current && wrap(view.current, "*")}>
+                <Tool label="Bold (Ctrl+B)" run={() => mark("bold")}>
                   <Bold />
                 </Tool>
-                <Tool label="Italic (Ctrl+I)" run={() => view.current && wrap(view.current, "_")}>
+                <Tool label="Italic (Ctrl+I)" run={() => mark("italic")}>
                   <Italic />
                 </Tool>
-                <Tool label="Heading" run={() => view.current && prefixLines(view.current, "= ")}>
+                <Tool label="Heading" run={() => lines("= ", toggleHeading)}>
                   <Heading />
                 </Tool>
-                <Tool label="List" run={() => view.current && prefixLines(view.current, "- ")}>
+                <Tool label="List" run={() => lines("- ", toggleList)}>
                   <List />
                 </Tool>
-                <Tool label="Equation" run={() => view.current && wrap(view.current, "$")}>
+                <Tool label="Equation" run={() => mark("math")}>
                   <Sigma />
                 </Tool>
               </>
@@ -657,6 +730,7 @@ function Editor({ session }: { session: Session }) {
             assetAt={assetAt}
             onDiagram={openDiagram}
             holdsFigure={(path) => figureIn(path) !== null}
+            madeFrom={madeFrom}
             onFigure={openFigure}
           />
         ) : (
@@ -674,7 +748,7 @@ function Editor({ session }: { session: Session }) {
           view.current && (
             <SourceMenu
               view={view.current}
-              typst={isTyp}
+              language={language}
               onDefinition={definition}
               onReveal={revealBeside}
               onPicture={pickImages}
@@ -692,11 +766,11 @@ function Editor({ session }: { session: Session }) {
           onClose={() => setProblems(false)}
         />
       )}
-      {!wide && file && (isTyp || drawing) && !readOnly && (
+      {!wide && file && (language || drawing) && !readOnly && (
         <SymbolBar
           view={view}
           history={session.undoManager(file.id)}
-          symbols={drawing ? DIAGRAM_SYMBOLS : SYMBOLS}
+          symbols={drawing ? DIAGRAM_SYMBOLS : language === "latex" ? LATEX_SYMBOLS : SYMBOLS}
         />
       )}
     </section>
@@ -1053,7 +1127,7 @@ function Beside({
 
 function SourceMenu({
   view,
-  typst,
+  language,
   onDefinition,
   onReveal,
   onPicture,
@@ -1061,7 +1135,7 @@ function SourceMenu({
   onFormat,
 }: {
   view: EditorView;
-  typst: boolean;
+  language: Language | null;
   onDefinition: (offset: number) => void;
   onReveal: () => void;
   onPicture: () => void;
@@ -1115,21 +1189,29 @@ function SourceMenu({
           Paste
         </Item>
       )}
-      {typst && <MenuLine />}
-      {typst && !readOnly && marked && (
+      {language && <MenuLine />}
+      {language && !readOnly && marked && (
         <>
-          <Item icon={<Bold />} hint="Ctrl+B" onAction={() => void wrap(view, "*")}>
+          <Item
+            icon={<Bold />}
+            hint="Ctrl+B"
+            onAction={() => void wrap(view, ...MARKS[language].bold)}
+          >
             Bold
           </Item>
-          <Item icon={<Italic />} hint="Ctrl+I" onAction={() => void wrap(view, "_")}>
+          <Item
+            icon={<Italic />}
+            hint="Ctrl+I"
+            onAction={() => void wrap(view, ...MARKS[language].italic)}
+          >
             Italic
           </Item>
-          <Item icon={<Sigma />} onAction={() => void wrap(view, "$")}>
+          <Item icon={<Sigma />} onAction={() => void wrap(view, ...MARKS[language].math)}>
             Equation
           </Item>
         </>
       )}
-      {typst && !readOnly && !marked && (
+      {language && !readOnly && !marked && (
         <>
           <Item icon={<ImagePlus />} onAction={onPicture}>
             Insert picture
@@ -1139,8 +1221,8 @@ function SourceMenu({
           </Item>
         </>
       )}
-      {typst && !readOnly && <MenuLine />}
-      {typst && (
+      {language && !readOnly && <MenuLine />}
+      {language && (
         <>
           <Item
             icon={<CornerDownRight />}
@@ -1154,7 +1236,7 @@ function SourceMenu({
           </Item>
         </>
       )}
-      {typst && !readOnly && (
+      {language && !readOnly && (
         <Item icon={<AlignLeft />} hint="Shift+Alt+F" onAction={onFormat}>
           Tidy up the source
         </Item>
@@ -1183,6 +1265,25 @@ const SYMBOLS = [
   ":",
   "&",
   "^",
+];
+const LATEX_SYMBOLS = [
+  "\\",
+  "{",
+  "$",
+  "_",
+  "^",
+  "&",
+  "[",
+  "(",
+  "%",
+  "=",
+  "-",
+  "+",
+  "/",
+  "~",
+  "*",
+  ":",
+  "|",
 ];
 const DIAGRAM_SYMBOLS = [
   "-",
@@ -1247,7 +1348,7 @@ function SymbolBar({
           className={key}
           {...press((v) => {
             // Diagrams are full of arrows, and these pairs belong to Typst.
-            const close = symbols === SYMBOLS || !"_<".includes(s) ? PAIRS[s] : undefined;
+            const close = symbols === SYMBOLS || !"_<*".includes(s) ? PAIRS[s] : undefined;
             if (close) wrap(v, s, close);
             else insertText(v, s);
           })}

@@ -93,3 +93,24 @@ Warning--I didn't find a database entry for "x"`;
     { path: "lit/refs.bib", line: 4, message: "I was expecting a `,' or a `}'" },
   ]);
 });
+
+test("a line in a file that TeX wrote is not a line of the document", () => {
+  const log = [
+    "(./main.tex",
+    "Package shellesc Warning: Shell escape disabled on input line 73.",
+    "(/out/main.bbl",
+    "",
+    "LaTeX Warning: Empty `thebibliography' environment on input line 3.",
+    "",
+    "))",
+  ].join("\n");
+  const relative = (f: string) => (f.startsWith("/out") ? null : f.replace("./", ""));
+  expect(readLog(log, { main: "main.tex", relative })).toEqual([
+    {
+      path: "main.tex",
+      line: 0,
+      severity: "warning",
+      message: "Empty `thebibliography' environment",
+    },
+  ]);
+});

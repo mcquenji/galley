@@ -71,12 +71,19 @@ export const typstSyntax = (): Extension => [
 ];
 
 const WORD = /[\p{L}\p{N}_-]+$/u;
-const TRIGGERS = '#@."/:(,<';
+/** What opens the list by itself, and what can be typed on without asking again. */
+const TYPING = {
+  typst: { triggers: '#@."/:(,<', more: /^[\p{L}\p{N}_-]*$/u },
+  latex: { triggers: "\\{,/", more: /^[\p{L}\p{N}_:.@*-]*$/u },
+};
+/** The server cuts longer lists off, so typing on may bring up something else. */
+const FULL_LIST = 50;
 
-function completions(session: Session, fileId: string) {
+function completions(session: Session, fileId: string, language: keyof typeof TYPING) {
+  const { triggers, more } = TYPING[language];
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const before = ctx.state.sliceDoc(Math.max(0, ctx.pos - 60), ctx.pos);
-    if (!ctx.explicit && !WORD.test(before) && !TRIGGERS.includes(before.slice(-1) || " "))
+    if (!ctx.explicit && !WORD.test(before) && !triggers.includes(before.slice(-1) || " "))
       return null;
     const items = await session
       .request("complete", session.position(fileId, ctx.pos))
@@ -86,7 +93,7 @@ function completions(session: Session, fileId: string) {
     const from = ctx.pos - first.before;
     return {
       from,
-      validFor: /^[\p{L}\p{N}_-]*$/u,
+      ...(language === "typst" || items.length < FULL_LIST ? { validFor: more } : {}),
       options: items.map((item, i) => toOption(item, first.before - item.before, i)),
     };
   };
@@ -211,9 +218,13 @@ const signatures = (session: Session, fileId: string) => [
   }),
 ];
 
-export const languageServer = (session: Session, fileId: string): Extension => [
+export const languageServer = (
+  session: Session,
+  fileId: string,
+  language: keyof typeof TYPING = "typst",
+): Extension => [
   autocompletion({
-    override: [completions(session, fileId)],
+    override: [completions(session, fileId, language)],
     activateOnTypingDelay: 60,
     maxRenderedOptions: 60,
     icons: false,

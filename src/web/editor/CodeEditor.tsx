@@ -34,15 +34,25 @@ import { useEffect, useRef } from "react";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import { diagramSource } from "../../shared/diagrams";
-import { extension, type FileEntry, isDiagramPath } from "../../shared/doc";
+import {
+  extension,
+  type FileEntry,
+  isDiagramPath,
+  type Language,
+  languageOf,
+} from "../../shared/doc";
+import { referencesIn } from "../../shared/latex";
 import type { Diagnostic } from "../../shared/protocol";
 import { diagramLanguage } from "../diagram/language";
 import { findFigures, mentionsPackage } from "../figure/figure";
 import { canDraw } from "../figure/new";
 import type { Session } from "../lib/session";
 import { dragged } from "./dragged";
-import { type Asset, insertion } from "./insert";
+import { type Asset, type Insertion, insertion, insertionBelow } from "./insert";
+import { type LatexInsertion, latexInsertion, latexInsertionBelow } from "./insert-latex";
 import { languageServer, typstSyntax } from "./language";
+import { latexSyntax } from "./latex-language";
+import { latexProject, projectOf } from "./latex-project";
 
 export interface CodeEditorProps {
   session: Session;
@@ -65,6 +75,8 @@ export interface CodeEditorProps {
   onDiagram: (path: string) => void;
   /** Whether an included file holds a figure that can be drawn. */
   holdsFigure: (path: string) => boolean;
+  /** What a picture in a LaTeX document is made from, if that can be edited. */
+  madeFrom: (path: string) => "diagram" | "figure" | null;
   /** Opens a figure: the one at a place in this file, or the one in another file. */
   onFigure: (where: number | string) => void;
 }
@@ -79,7 +91,9 @@ export function CodeEditor(props: CodeEditorProps) {
   const live = useRef(props);
   live.current = props;
   const text = session.text(file.id);
-  const typst = extension(file.path) === "typ";
+  const language = languageOf(file.path);
+  const typst = language === "typst";
+  const latex = language === "latex" || ["sty", "cls", "ltx"].includes(extension(file.path));
   const diagram = diagramSource(file.path)?.id;
 
   useEffect(() => {
@@ -103,10 +117,10 @@ export function CodeEditor(props: CodeEditorProps) {
                 run: (e) => did(live.current.onDefinition(e.state.selection.main.head)),
               },
               { key: "Tab", run: acceptCompletion },
-              ...(typst
+              ...(language
                 ? [
-                    { key: "Mod-b", run: (e: EditorView) => wrap(e, "*") },
-                    { key: "Mod-i", run: (e: EditorView) => wrap(e, "_") },
+                    { key: "Mod-b", run: (e: EditorView) => wrap(e, ...MARKS[language].bold) },
+                    { key: "Mod-i", run: (e: EditorView) => wrap(e, ...MARKS[language].italic) },
                   ]
                 : []),
             ]),
@@ -138,6 +152,8 @@ export function CodeEditor(props: CodeEditorProps) {
             indentWithTab,
           ]),
           typst ? [typstSyntax(), languageServer(session, file.id)] : [],
+          latex ? [latexSyntax(), languageServer(session, file.id, "latex")] : [],
+          language === "latex" ? latexProject.of(projectOf(session, file.id)) : [],
           diagram ? diagramLanguage(diagram) : [],
           readOnly
             ? []
@@ -145,6 +161,7 @@ export function CodeEditor(props: CodeEditorProps) {
                 diagram: (path) => live.current.onDiagram(path),
                 figure: (where) => live.current.onFigure(where),
                 holdsFigure: (path) => live.current.holdsFigure(path),
+                madeFrom: language === "latex" ? (path) => live.current.madeFrom(path) : undefined,
               }),
           yCollab(text, session.awareness, { undoManager: session.undoManager(file.id) ?? false }),
           EditorView.domEventHandlers({
@@ -177,7 +194,7 @@ export function CodeEditor(props: CodeEditorProps) {
               const path = dragged.get();
               if (!path || !e.dataTransfer) return false;
               e.preventDefault();
-              const fits = typst && !readOnly && live.current.assetAt(path);
+              const fits = language && !readOnly && live.current.assetAt(path);
               e.dataTransfer.dropEffect = fits ? "copy" : "none";
               return false;
             },
@@ -188,7 +205,7 @@ export function CodeEditor(props: CodeEditorProps) {
               e.preventDefault();
               const at = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
               if (!path) void insertFiles(view, files, at);
-              else if (typst) {
+              else if (language) {
                 const asset = live.current.assetAt(path);
                 insertAssets(view, { from: at, to: at }, asset ? [asset] : []);
               }
@@ -212,7 +229,7 @@ export function CodeEditor(props: CodeEditorProps) {
       // The place moves along when someone types above it during the upload.
       const mark = Y.createRelativePositionFromTypeIndex(text, at);
       const assets = await live.current.onFiles(files);
-      if (!typst || !view.dom.isConnected) return;
+      if (!language || !view.dom.isConnected) return;
       const pos =
         Y.createAbsolutePositionFromRelativePosition(mark, session.doc)?.index ??
         view.state.doc.length;
@@ -234,7 +251,7 @@ export function CodeEditor(props: CodeEditorProps) {
       view.current = null;
       v.destroy();
     };
-  }, [session, text, file.id, file.path, typst, diagram, readOnly]);
+  }, [session, text, file.id, file.path, language, typst, latex, diagram, readOnly]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new editor needs its marks again
   useEffect(() => {
@@ -265,6 +282,12 @@ function toCm(doc: Text, d: Diagnostic): CmDiagnostic {
     message: d.message,
   };
 }
+
+/** What stands around marked text. */
+export const MARKS: Record<Language, Record<"bold" | "italic" | "math", [string, string]>> = {
+  typst: { bold: ["*", "*"], italic: ["_", "_"], math: ["$", "$"] },
+  latex: { bold: ["\\textbf{", "}"], italic: ["\\emph{", "}"], math: ["$", "$"] },
+};
 
 /** Puts markers around the selection, or takes them away again. */
 export function wrap(view: EditorView, open: string, close = open) {
@@ -321,9 +344,32 @@ export function insertAssets(
   at: { from: number; to: number } = view.state.selection.main,
   assets: Asset[],
 ) {
-  const spec = insertion(view.state, at, assets);
-  if (spec) view.dispatch(spec);
+  const project = view.state.facet(latexProject);
+  put(
+    view,
+    project
+      ? latexInsertion(view.state, at, assets, project.packages())
+      : insertion(view.state, at, assets),
+  );
   view.focus();
+}
+
+/** The same, below what is written at a place. */
+export function insertAssetsBelow(view: EditorView, at: number, assets: Asset[]) {
+  const project = view.state.facet(latexProject);
+  put(
+    view,
+    project
+      ? latexInsertionBelow(view.state, at, assets, project.packages())
+      : insertionBelow(view.state, at, assets),
+  );
+}
+
+function put(view: EditorView, what: Insertion | LatexInsertion | null) {
+  if (!what) return;
+  if (!("spec" in what)) return view.dispatch(what);
+  view.dispatch(what.spec);
+  view.state.facet(latexProject)?.add(what);
 }
 
 export function insertText(view: EditorView, text: string, cursor = text.length) {
@@ -344,6 +390,8 @@ interface Openers {
   diagram: (path: string) => void;
   figure: (where: number | string) => void;
   holdsFigure: (path: string) => boolean;
+  /** Only in LaTeX. */
+  madeFrom: CodeEditorProps["madeFrom"] | undefined;
 }
 
 class EditButton extends WidgetType {
@@ -376,6 +424,13 @@ function diagramButtons(on: Openers) {
     const marks: Range<Decoration>[] = [];
     const add = (at: number, button: EditButton) =>
       marks.push(Decoration.widget({ widget: button, side: 1 }).range(at));
+    if (on.madeFrom) {
+      for (const { command, path, to } of referencesIn(state.doc.toString())) {
+        const kind = command === "includegraphics" ? on.madeFrom(path) : null;
+        if (kind) add(to + 1, new EditButton(`Edit ${kind}`, path, () => on[kind](path)));
+      }
+      return Decoration.set(marks, true);
+    }
     for (const { from, to } of view.visibleRanges)
       for (const m of state.sliceDoc(from, to).matchAll(/(\binclude\s*)?"([^"\n]+\.[^"\n]+)"/g)) {
         const path = m[2] ?? "";

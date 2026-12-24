@@ -668,7 +668,12 @@ export class Room {
         ...at,
         context: { triggerKind: 1 },
       });
-      return toCompletions(r, c.content, c.offset) satisfies CompletionItem[];
+      return toCompletions(
+        r,
+        c.content,
+        c.offset,
+        this.running === "latex" ? "latex" : "typst",
+      ) satisfies CompletionItem[];
     }
     if (name === "hover") {
       const r = await lsp.request<{ contents: unknown } | null>("textDocument/hover", at);

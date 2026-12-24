@@ -1,3 +1,4 @@
+import type { Language } from "../../shared/doc.js";
 import type { CompletionItem } from "../../shared/protocol.js";
 import { type LspRange, positionToOffset } from "./lsp.js";
 
@@ -18,7 +19,25 @@ interface LspItem {
 const MAX_ITEMS = 300;
 
 /** Tinymist's completions with edits relative to the cursor, so they survive typing. */
-export function toCompletions(result: unknown, text: string, offset: number): CompletionItem[] {
+/** What LaTeX documents are mostly made of. TeXLab knows thousands of names and sorts by letters. */
+const COMMON = new Map(
+  `begin end section subsection subsubsection chapter paragraph textbf textit emph item label ref
+  eqref cite includegraphics input include usepackage documentclass footnote caption centering frac
+  sqrt sum int lim left right text mathbb mathrm mathcal mathbf infty partial cdot times leq geq
+  neq approx rightarrow linewidth textwidth newcommand maketitle tableofcontents hline url href
+  itemize enumerate description figure table tabular equation align center document abstract
+  frame matrix pmatrix cases verbatim quote amsmath amssymb amsthm graphicx hyperref geometry babel
+  xcolor booktabs tikz listings siunitx fontenc fontspec biblatex microtype cleveref subcaption`
+    .split(/\s+/)
+    .map((name, i) => [name, `!${String(i).padStart(3, "0")}`]),
+);
+
+export function toCompletions(
+  result: unknown,
+  text: string,
+  offset: number,
+  language: Language = "typst",
+): CompletionItem[] {
   const items = Array.isArray(result)
     ? (result as LspItem[])
     : ((result as { items?: LspItem[] } | null)?.items ?? []);
@@ -27,6 +46,7 @@ export function toCompletions(result: unknown, text: string, offset: number): Co
     items.flatMap((i) => (i.label.endsWith(".paren") ? [i.label.slice(0, -6)] : [])),
   );
   const order = (i: LspItem) => {
+    if (language === "latex") return COMMON.get(i.label) ?? i.sortText ?? i.label;
     const [name = "", variant] = i.label.split(/\.(?=(?:paren|bracket)$)/);
     if (!called.has(name)) return i.sortText ?? i.label;
     const first = items.find((x) => x.label === name)?.sortText ?? i.sortText ?? i.label;
@@ -40,7 +60,9 @@ export function toCompletions(result: unknown, text: string, offset: number): Co
       const range = i.textEdit?.range ?? i.textEdit?.insert;
       const from = range ? positionToOffset(text, range.start) : offset;
       const to = range ? positionToOffset(text, range.end) : offset;
-      const doc = typeof i.documentation === "string" ? i.documentation : i.documentation?.value;
+      const docs = typeof i.documentation === "string" ? i.documentation : i.documentation?.value;
+      // TeXLab sends pictures of symbols, which are too large. The symbol is in the detail, too.
+      const doc = docs?.replace(/!\[[^\]]*\]\(data:[^)]*\)/g, "").trim();
       const detail = i.labelDetails?.description ?? i.detail;
       return {
         label: i.label,
