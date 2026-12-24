@@ -28,7 +28,7 @@ export function NewDocument({
 }: {
   asTemplate: boolean;
   folderId: string | null;
-  /** Goes on to the import from typst.app. */
+  /** Goes on to the import from typst.app or Overleaf. */
   onImport: () => void;
   onClose: () => void;
 }) {
@@ -194,7 +194,7 @@ export function NewDocument({
                 <FileArchive /> {upload.isPending ? "Importing…" : "Import a ZIP"}
               </Button>
               <Button look="quiet" isDisabled={busy} onPress={onImport}>
-                <Import /> Import from typst.app
+                <Import /> Import from typst.app{data?.latex && " or Overleaf"}
               </Button>
             </>
           )}

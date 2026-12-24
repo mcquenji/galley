@@ -1,5 +1,13 @@
 import { strFromU8, unzipSync, zipSync } from "fflate";
-import { baseName, dirName, extension, guessMainOf, resolvePath } from "../../shared/doc";
+import {
+  baseName,
+  dirName,
+  extension,
+  guessMainOf,
+  languageOf,
+  resolvePath,
+} from "../../shared/doc";
+import { hasDocumentClass, referencesIn } from "../../shared/latex";
 
 /** A project that was found in an archive. */
 export interface Found {
@@ -39,8 +47,9 @@ export function readProjects(name: string, data: Uint8Array): Found[] {
   };
   const read = (name: string, files: Files, depth: number): Found[] => {
     const paths = Object.keys(files);
-    const typ = paths.filter((p) => extension(p) === "typ");
-    if (typ.some((p) => !p.includes("/"))) return [project(name, files, typ)];
+    const texts = paths.filter((p) => languageOf(p));
+    if (texts.some((p) => !p.includes("/") && isDocument(p, files)))
+      return [project(name, files, texts)];
 
     const inside = new Map<string, Files>();
     for (const p of paths) {
@@ -51,7 +60,7 @@ export function readProjects(name: string, data: Uint8Array): Found[] {
       inside.set(p.slice(0, i), folder);
     }
     // Files that use something outside of their folder show that the project is larger than it.
-    if (typ.some((p) => reachesOut(p, files))) return [project(name, files, typ)];
+    if (texts.some((p) => reachesOut(p, files))) return [project(name, files, texts)];
     // A folder around everything says no more than the archive's name, unless it is one of many.
     const only = inside.size === 1 && paths.every((p) => p.includes("/"));
     const found = [...inside].flatMap(([folder, f]) => read(only ? name : folder, f, depth));
@@ -65,14 +74,23 @@ export function readProjects(name: string, data: Uint8Array): Found[] {
 }
 type Files = Record<string, Uint8Array<ArrayBuffer>>;
 
-/** Whether a Typst file uses one that is not in the same top folder. */
-const reachesOut = (path: string, files: Files) =>
-  [...strFromU8(files[path] as Uint8Array).matchAll(/"((?:\.\.?)?\/[^"\n]+)"/g)].some(
-    ([, written = ""]) => {
-      const target = resolvePath(dirName(path), written);
-      return target && files[target] && target.split("/")[0] !== path.split("/")[0];
-    },
-  );
+const textOf = (path: string, files: Files) => strFromU8(files[path] as Uint8Array);
+/** Every Typst file can be one. In LaTeX, chapters are not. */
+const isDocument = (path: string, files: Files) =>
+  languageOf(path) === "typst" || hasDocumentClass(textOf(path, files));
+
+/** Whether a file uses one that is not in the same top folder. */
+const reachesOut = (path: string, files: Files) => {
+  const text = textOf(path, files);
+  const written =
+    languageOf(path) === "latex"
+      ? referencesIn(text).flatMap((r) => [r.path, `${r.path}.tex`, `${r.path}.pdf`])
+      : [...text.matchAll(/"((?:\.\.?)?\/[^"\n]+)"/g)].map((m) => m[1] ?? "");
+  return written.some((w) => {
+    const target = resolvePath(dirName(path), w);
+    return target && files[target] && target.split("/")[0] !== path.split("/")[0];
+  });
+};
 
 /** The name of an archive, without what browsers add to a second download. */
 const title = (path: string) =>
@@ -81,13 +99,16 @@ const title = (path: string) =>
     .replace(/ \(\d+\)$/, "")
     .trim() || "Imported project";
 
-function project(name: string, files: Files, typ: string[]): Found {
-  const top = typ.filter((p) => !p.includes("/"));
+function project(name: string, files: Files, texts: string[]): Found {
+  const main = guessMainOf(texts.map((p) => [p, textOf(p, files)]));
+  const top = texts.filter(
+    (p) => !p.includes("/") && languageOf(p) === languageOf(main ?? "") && isDocument(p, files),
+  );
   return {
     name,
     files,
-    main: guessMainOf(typ.map((p) => [p, strFromU8(files[p] as Uint8Array)])),
-    choices: top.length < 2 || top.includes("main.typ") ? [] : top,
+    main,
+    choices: top.length < 2 || top.some((p) => /^main\.\w+$/.test(p)) ? [] : top,
   };
 }
 

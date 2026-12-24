@@ -1,5 +1,7 @@
 import { typst_lezer } from "codemirror-lang-typst/lezer";
 import { baseName, dirName, type FileEntry, resolvePath } from "../../shared/doc.js";
+import { graphicFolders, graphicOf, sourceOfGraphic } from "../../shared/figures.js";
+import { endingsOf, referencesIn } from "../../shared/latex.js";
 
 export interface TextChange {
   from: number;
@@ -66,4 +68,63 @@ export function followMoves(
       },
     });
   return changes;
+}
+
+/**
+ * The same for LaTeX, where paths start at the folder of the main file, in
+ * whichever file they are written, and may leave out the ending.
+ */
+export function followMovesInLatex(
+  file: { path: string; text: string },
+  main: { path: string; text: string },
+  files: FileEntry[],
+  moved: (path: string) => string,
+): TextChange[] {
+  const targets = new Set(files.filter((f) => f.kind !== "folder").map((f) => f.path));
+  const oldDir = dirName(main.path);
+  const newDir = dirName(moved(main.path));
+  const pictures = graphicFolders(main.path, main.text);
+  const inFolder = (path: string, folder: string) => !folder || path.startsWith(`${folder}/`);
+
+  const changes: TextChange[] = [];
+  for (const { command, path: written, from, to } of referencesIn(file.text)) {
+    const prefix = written.startsWith("./") ? "./" : "";
+    const change = (next: string) => {
+      const insert = next.startsWith("../") ? next : prefix + next;
+      if (insert !== written) changes.push({ from, to, insert });
+    };
+    if (command === "graphicspath") {
+      const old = resolvePath(oldDir, written);
+      if (old && [...targets].some((t) => inFolder(t, old)))
+        change(`${relative(newDir, `${folderAfter(old, targets, moved)}/x`).slice(0, -2)}/`);
+      continue;
+    }
+    for (const folder of command === "includegraphics" ? pictures : [oldDir]) {
+      const base = resolvePath(folder, written);
+      if (!base) continue;
+      const ending = endingsOf(command).find((e) => targets.has(base + e));
+      const source = command === "includegraphics" ? sourceOfGraphic(base, targets) : null;
+      if (ending === undefined && !source) continue;
+      const target = source ? graphicOf(moved(source)) : moved(base + ending);
+      if (target === (source ? graphicOf(source) : base + ending) && oldDir === newDir) break;
+      // A folder that LaTeX looks in by itself does not have to be written.
+      const known = folder === oldDir ? newDir : folderAfter(folder, targets, moved);
+      const next =
+        folder !== oldDir && inFolder(target, known)
+          ? target.slice(known ? known.length + 1 : 0)
+          : relative(newDir, target);
+      const omitted = source ? !/\.pdf$/i.test(written) && ".pdf" : ending;
+      change(omitted && next.endsWith(omitted) ? next.slice(0, -omitted.length) : next);
+      break;
+    }
+  }
+  return changes;
+}
+
+/** Where a folder is after a move. It moved if everything in it did, and to the same place. */
+function folderAfter(folder: string, files: Set<string>, moved: (path: string) => string) {
+  const inside = [...files].filter((f) => f.startsWith(`${folder}/`));
+  const now = new Set(inside.map((f) => moved(f).slice(0, folder.length - f.length)));
+  const [only] = now;
+  return now.size === 1 && only ? only : folder;
 }

@@ -1,7 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, FileArchive } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
-import { api, messageOf } from "../lib/api";
+import { api, libraryQuery, messageOf } from "../lib/api";
 import type { Found } from "../lib/archives";
 import { Button, cx, Notice, Register, Sheet } from "../ui/controls";
 import { refreshLibrary } from "./Library";
@@ -15,7 +16,7 @@ interface Row extends Found {
 }
 let keys = 0;
 
-/** Takes over projects from the archives that typst.app hands out. */
+/** Takes over projects from the archives that typst.app and Overleaf hand out. */
 export function ImportTypst({
   folderId,
   folderName,
@@ -26,6 +27,7 @@ export function ImportTypst({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const latex = useQuery(libraryQuery).data?.latex;
   const input = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [problems, setProblems] = useState<string[]>([]);
@@ -43,7 +45,12 @@ export function ImportTypst({
     for (const f of files) {
       try {
         const found = readProjects(f.name, new Uint8Array(await f.arrayBuffer()));
-        if (!found.length) throw new Error("There are no Typst files in this archive.");
+        if (!found.length)
+          throw new Error(
+            latex
+              ? "There are no Typst or LaTeX documents in this archive."
+              : "There are no Typst files in this archive.",
+          );
         setRows((all) => [
           ...all,
           ...found.map((p) => ({ ...p, key: keys++, wanted: true, id: null, error: null })),
@@ -95,7 +102,12 @@ export function ImportTypst({
   };
 
   return (
-    <Sheet title="Import from typst.app" isOpen onClose={() => !busy && onClose()} size="md">
+    <Sheet
+      title={latex ? "Import from typst.app or Overleaf" : "Import from typst.app"}
+      isOpen
+      onClose={() => !busy && onClose()}
+      size="md"
+    >
       <div className="flex flex-col gap-5">
         {!rows.length && (
           <ol className="flex list-decimal flex-col gap-2.5 pl-5 text-sm marker:font-bold marker:text-cyan">
@@ -113,6 +125,21 @@ export function ImportTypst({
               want to bring along. For all of them at once, choose <strong>Download my data</strong>{" "}
               in your account settings there.
             </li>
+            {latex && (
+              <li className="pl-1">
+                On{" "}
+                <a
+                  href="https://www.overleaf.com/project"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-cyan underline underline-offset-2"
+                >
+                  Overleaf
+                </a>
+                , mark the projects in your list and choose <strong>Download</strong>. You get one
+                ZIP file for all of them.
+              </li>
+            )}
             <li className="pl-1">Add the ZIP files here. You can add several together.</li>
           </ol>
         )}
