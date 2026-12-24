@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# LATEX=1 adds LaTeX, which makes the image about 1 GB larger.
+# LATEX=1 adds LaTeX, which makes the image about 1.3 GB larger.
 ARG LATEX=0
 
 # Typst, Tinymist and draw.io. A layer of its own, so code changes do not fetch them again.

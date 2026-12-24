@@ -59,7 +59,7 @@ Put a reverse proxy with HTTPS in front that sets `X-Forwarded-For` itself. Gall
 
 ### LaTeX
 
-LaTeX is off by default, because it makes the image about 1 GB larger. Build with `--build-arg LATEX=1` to add it. The image then has the most common parts of TeX Live; `--build-arg LATEX_PACKAGES="texlive-lang-french texlive-publishers"` adds more from Debian, and `texlive-full` adds everything. Packages cannot be installed from the editor, but a project can bring its own `.sty` and `.cls` files.
+LaTeX is off by default, because it makes the image about 1.3 GB larger. Build with `--build-arg LATEX=1` to add it. The image then has the most common parts of TeX Live; `--build-arg LATEX_PACKAGES="texlive-lang-french texlive-publishers"` adds more from Debian, and `texlive-full` adds everything. Packages cannot be installed from the editor, but a project can bring its own `.sty` and `.cls` files.
 
 A project is a LaTeX project when its main file ends in `.tex`.
 
