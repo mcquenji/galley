@@ -24,6 +24,7 @@
     <link rel="preload" href="fonts/libre-franklin-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="demo.js"></script>
+    <script type="module" src="figures.js"></script>
   </head>
   <body>
     <header class="top wrap">
@@ -129,29 +130,243 @@ out a difference, as in <i class="ref">@profile</i>.
         </picture>
       </section>
 
-      <section class="wrap part flip">
-        <div class="say">
+      <section class="figures">
+        <div class="wrap intro">
           <h2>Draw a figure by hand, keep it as code</h2>
-          <p>
-            Flowcharts, state machines, class diagrams, circuits and free drawings are made on a
-            canvas. Each gesture is a small edit to plain Typst code, so the figure stays yours to
-            change in either place. It also opens figures that are already in your document.
-          </p>
-          <p>
-            Plots are set up in a form, from formulas or tables. Diagrams can also be written in
-            Mermaid, Graphviz, D2 or WaveDrom, or drawn in draw.io.
-          </p>
+          <div class="telling">
+            <p>
+              Each gesture on the canvas is a small edit to plain Typst code, so a figure stays
+              yours to change in either place. Figures that are already in your document open, too.
+            </p>
+            <p>
+              Packages from <a href="https://typst.app/universe/">Typst Universe</a> do the drawing,
+              so the project also compiles without Galley.
+            </p>
+          </div>
         </div>
-        <picture class="shot">
-          <source srcset="shots/figure-dark.webp" media="(prefers-color-scheme: dark)" />
-          <img
-            src="shots/figure-light.webp"
-            width="1920"
-            height="1200"
-            loading="lazy"
-            alt="The figure canvas: shapes to pick on the left, a small diagram on a grid, colors and borders on the right."
-          />
-        </picture>
+        <div class="wrap kinds">
+          <div>
+            <p id="drawn">Draw it</p>
+            <ul aria-labelledby="drawn">
+              <li><a class="kind" href="#fig-flowchart">Flowchart</a></li>
+              <li><a class="kind" href="#fig-classes">Classes</a></li>
+              <li><a class="kind" href="#fig-circuit">Circuit</a></li>
+              <li><a class="kind" href="#fig-drawing">Drawing</a></li>
+              <li><a class="kind" href="#fig-plot">Plot</a></li>
+              <li><a class="kind" href="#fig-drawio">draw.io</a></li>
+            </ul>
+          </div>
+          <div>
+            <p id="written">Write it</p>
+            <ul aria-labelledby="written">
+              <li><a class="kind" href="#fig-mermaid">Mermaid</a></li>
+              <li><a class="kind" href="#fig-graphviz">Graphviz</a></li>
+              <li><a class="kind" href="#fig-d2">D2</a></li>
+              <li><a class="kind" href="#fig-wavedrom">WaveDrom</a></li>
+            </ul>
+          </div>
+          <div class="turn" hidden>
+            <button class="turner" type="button" aria-label="Previous figure">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+            </button>
+            <button class="turner" type="button" aria-label="Next figure">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </button>
+          </div>
+        </div>
+        <ul class="strip" id="strip">
+          <li id="fig-flowchart">
+            <picture class="shot">
+              <source srcset="shots/flowchart-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/flowchart-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="A flowchart on the canvas. The decision is selected, and its text, shape and colors are on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Flowcharts</h3>
+              <p>
+                Press the plus beside a box and the next one is there, already
+                connected. State machines and commutative diagrams are drawn on the
+                same canvas.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/fletcher">fletcher</a></p>
+            </div>
+          </li>
+          <li id="fig-classes">
+            <picture class="shot">
+              <source srcset="shots/classes-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/classes-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="An interface and two classes that implement it. One class is selected, with its attributes and methods on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Class diagrams</h3>
+              <p>
+                Attributes and methods are typed in the panel. The arrows say whether a class
+                inherits, implements, uses, aggregates or composes.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/fletcher">fletcher</a></p>
+            </div>
+          </li>
+          <li id="fig-circuit">
+            <picture class="shot">
+              <source srcset="shots/circuit-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/circuit-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="An amplifier circuit on a grid, with a list of components on the left and the selected resistor's settings on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Circuits</h3>
+              <p>
+                Move a part and its wires follow. Resistors to logic gates, with
+                European or American symbols.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/zap">zap</a></p>
+            </div>
+          </li>
+          <li id="fig-drawing">
+            <picture class="shot">
+              <source srcset="shots/drawing-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/drawing-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="Light rays through a lens, drawn on a grid. The lens is selected."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Free drawings</h3>
+              <p>Lines, curves, shapes and formulas on a grid, placed by hand or by number.</p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/cetz">cetz</a></p>
+            </div>
+          </li>
+          <li id="fig-plot">
+            <picture class="shot">
+              <source srcset="shots/plot-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/plot-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="A plot of measured points and a model curve, beside the table that holds the measurements."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Plots</h3>
+              <p>
+                Type a formula or paste cells from a spreadsheet, then set the axes
+                and the legend in a form.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/lilaq">lilaq</a></p>
+            </div>
+          </li>
+          <li id="fig-drawio">
+            <picture class="shot">
+              <source srcset="shots/drawio-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/drawio-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="The draw.io editor with a cooling system made of colored shapes."
+              />
+            </picture>
+            <div class="caption">
+              <h3>draw.io</h3>
+              <p>
+                The whole draw.io editor, served by your own Galley. The drawing is
+                saved in the project as a picture that can be edited again.
+              </p>
+            </div>
+          </li>
+          <li id="fig-mermaid">
+            <picture class="shot">
+              <source srcset="shots/mermaid-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/mermaid-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="Mermaid source on the left and the sequence diagram it describes on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Mermaid</h3>
+              <p>
+                Sequences, flowcharts, Gantt charts and more. The diagram is redrawn
+                beside the source as you write.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/merman">merman</a></p>
+            </div>
+          </li>
+          <li id="fig-graphviz">
+            <picture class="shot">
+              <source srcset="shots/graphviz-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/graphviz-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="Graphviz source on the left and an automaton with two states on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>Graphviz</h3>
+              <p>
+                Graphs, trees and automata. Say what is connected, and the layout is
+                worked out for you.
+              </p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/diagraph">diagraph</a></p>
+            </div>
+          </li>
+          <li id="fig-d2">
+            <picture class="shot">
+              <source srcset="shots/d2-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/d2-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="D2 source on the left and two connected containers on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>D2</h3>
+              <p>Architecture sketches with containers, databases and tables.</p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/tiago">tiago</a></p>
+            </div>
+          </li>
+          <li id="fig-wavedrom">
+            <picture class="shot">
+              <source srcset="shots/wavedrom-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img
+                src="shots/wavedrom-light.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="WaveDrom source on the left and four signals over time on the right."
+              />
+            </picture>
+            <div class="caption">
+              <h3>WaveDrom</h3>
+              <p>Timing diagrams for digital signals.</p>
+              <p class="by">Drawn by <a href="https://typst.app/universe/package/wavy">wavy</a></p>
+            </div>
+          </li>
+        </ul>
       </section>
 
       <section class="table agents">
@@ -168,7 +383,7 @@ out a difference, as in <i class="ref">@profile</i>.
             </p>
             <p>
               You approve each app and choose whether it may write. A version is saved before its
-              first change, and you can disconnect it at any time.
+              first change, and the history names the app and the person it works for.
             </p>
           </div>
         </div>
@@ -184,6 +399,14 @@ out a difference, as in <i class="ref">@profile</i>.
           <div>
             <dt>Starts from a template</dt>
             <dd>Built-in ones, any from Typst Universe, or your own, shared with everyone.</dd>
+          </div>
+          <div>
+            <dt>Works with Typst packages</dt>
+            <dd>Import anything from Typst Universe. The server fetches it when you first use it.</dd>
+          </div>
+          <div>
+            <dt>Tidies the source</dt>
+            <dd>On Ctrl+S and when you leave a file. Everyone chooses for themselves.</dd>
           </div>
           <div>
             <dt>Keeps paths right</dt>
