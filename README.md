@@ -66,3 +66,7 @@ The `Dockerfile` builds one image that serves everything on port 3000. It needs 
 - `starters`: the built-in templates. Each folder is a project plus a `starter.json`.
 
 The preview and draw.io run in sandboxed frames with their own origin, so a document cannot reach the session of the person viewing it.
+
+## License
+
+[MIT](LICENSE). `src/web/figure/outlines.json` is drawn with [zap](https://codeberg.org/grangelouis/zap) by Louis Grange. Typst, Tinymist and draw.io are downloaded when the image is built and keep their own licenses.
