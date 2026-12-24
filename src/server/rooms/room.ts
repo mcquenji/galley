@@ -32,22 +32,18 @@ import type { Db } from "../db/index.js";
 import { blob, project } from "../db/schema/index.js";
 import { UserError } from "../errors.js";
 import type { Logger } from "../logger.js";
-import { CompileError, type TypstCli } from "../typst/cli.js";
+import type { Engines } from "../tools/engines.js";
+import { CompileError } from "../tools/runner.js";
 import { toCompletions } from "./completions.js";
 import { Guard } from "./guard.js";
-import {
-  type LspDiagnostic,
-  type LspRange,
-  offsetToPosition,
-  positionToOffset,
-  Tinymist,
-} from "./tinymist.js";
+import { type LspDiagnostic, type LspRange, offsetToPosition, positionToOffset } from "./lsp.js";
+import { Tinymist } from "./tinymist.js";
 import { type DiskFile, Workdir } from "./workdir.js";
 
 export interface RoomDeps {
   db: Db;
   log: Logger;
-  typst: TypstCli;
+  engines: Engines;
   tinymistMaxMb: number;
 }
 
@@ -134,7 +130,7 @@ export class Room {
     this.log = deps.log.child({ project: id });
     this.awareness.setLocalState(null);
     this.workdir = new Workdir(
-      path.resolve(deps.typst.paths.dataDir, "work", `${id}-${randomUUID().slice(0, 8)}`),
+      path.resolve(deps.engines.paths.dataDir, "work", `${id}-${randomUUID().slice(0, 8)}`),
       (hash) => this.loadBlob(hash),
     );
     this.doc.on("update", (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin));
@@ -346,7 +342,7 @@ export class Room {
         lsp = new Tinymist({
           root: this.workdir.root,
           hasFonts: this.lspFonts !== "",
-          paths: this.deps.typst.paths,
+          paths: this.deps.engines.paths,
           maxMb: this.deps.tinymistMaxMb,
           log: this.log,
           onDiagnostics: (rel, items) => this.setDiagnostics(rel, items),
@@ -584,7 +580,11 @@ export class Room {
     try {
       const { main: _, ...target } = await this.compileTarget();
       await writeFile(file, source, { flag: "wx" });
-      const { files } = await this.deps.typst.compile("svg", { ...target, main, pages: "1" });
+      const { files } = await this.deps.engines.typst.compile("svg", {
+        ...target,
+        main,
+        pages: "1",
+      });
       const svg = files[0];
       if (!svg) return { error: "Typst drew nothing." };
       if (svg.length > MAX_DRAWING) return { error: "This figure is too large to edit here." };
@@ -703,9 +703,10 @@ export class Room {
     try {
       const { main, ...target } = await this.compileTarget();
       if (!main) return;
+      const engine = this.deps.engines.of(main);
       const [page, { title }] = await Promise.all([
-        this.deps.typst.compile("png", { ...target, main, pages: "1", ppi: 64 }),
-        this.deps.typst.pdf({ ...target, main }),
+        engine.compile("png", { ...target, main, pages: "1", ppi: 64 }),
+        engine.render("pdf", { ...target, main }),
       ]);
       const png = page.files[0];
       if (png)

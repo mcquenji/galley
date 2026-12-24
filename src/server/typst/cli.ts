@@ -1,147 +1,42 @@
-import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { UserError } from "../errors.js";
-
-export interface TypstPaths {
-  toolsDir: string;
-  dataDir: string;
-}
-
-/** What the Typst tools get to see. The server's own environment holds secrets. */
-export function toolEnv(paths: TypstPaths): NodeJS.ProcessEnv {
-  return {
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    LANG: "C.UTF-8",
-    HOME: path.join(paths.dataDir, "home"),
-    XDG_CACHE_HOME: path.join(paths.dataDir, "cache"),
-    XDG_DATA_HOME: path.join(paths.dataDir, "home"),
-    XDG_CONFIG_HOME: path.join(paths.dataDir, "home"),
-  };
-}
-
-/**
- * Starts a tool with hard limits from the kernel, so one document cannot take
- * the server's memory or disk. If memory gets tight anyway, the kernel ends
- * these processes before the server.
- */
-export function limited(tool: string, args: string[], maxMb: number): [string, string[]] {
-  const limits = [`--data=${maxMb * 1024 * 1024}`, `--fsize=${MAX_OUTPUT}`, "--core=0"];
-  return ["choom", ["-n", "800", "--", "prlimit", ...limits, tool, ...args]];
-}
-
-export type ExportFormat = "pdf" | "png" | "svg";
-
-export class CompileError extends Error {
-  override name = "CompileError";
-}
-
-export interface CompileOptions {
-  root: string;
-  /** Relative to the root. */
-  main: string;
-  hasFonts: boolean;
-  /** Page selection, such as "1" or "2-4". */
-  pages?: string;
-  ppi?: number;
-}
+import {
+  type Compiled,
+  CompileError,
+  type CompileOptions,
+  type Engine,
+  type ExportFormat,
+  folderSize,
+  MAX_OUTPUT,
+  type Rendered,
+  type Runner,
+  TOO_LARGE,
+  toolEnv,
+} from "../tools/runner.js";
 
 const TIMEOUT_MS = 60_000;
-const MAX_PARALLEL = 3;
-const MAX_WAITING = 30;
 const MAX_COMPILE_MB = 4096;
-const MAX_OUTPUT = 512 * 1024 * 1024;
 
-const TOO_LARGE = "The result is larger than 512 MB. Export fewer pages at a time.";
+/** Runs the Typst command line tool. */
+export class TypstCli implements Engine {
+  constructor(readonly runner: Runner) {}
 
-async function folderSize(dir: string) {
-  const names = await readdir(dir).catch(() => []);
-  const sizes = names.map((n) =>
-    stat(path.join(dir, n)).then(
-      (s) => s.size,
-      () => 0,
-    ),
-  );
-  return (await Promise.all(sizes)).reduce((a, b) => a + b, 0);
-}
-
-/** Runs the Typst command line tool, a few compilations at a time. */
-export class TypstCli {
-  private running = 0;
-  private readonly waiting: (() => void)[] = [];
-
-  constructor(readonly paths: TypstPaths) {}
-
-  async init() {
-    for (const dir of ["home", "cache", "work", "tmp"])
-      await mkdir(path.join(this.paths.dataDir, dir), { recursive: true });
+  get paths() {
+    return this.runner.paths;
   }
-
   tempDir() {
-    return mkdtemp(path.join(this.paths.dataDir, "tmp", "t-"));
-  }
-
-  private async slot<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.waiting.length >= MAX_WAITING)
-      throw new UserError(503, "Many documents are being compiled right now. Try again shortly.");
-    if (this.running >= MAX_PARALLEL) await new Promise<void>((r) => this.waiting.push(r));
-    this.running++;
-    try {
-      return await fn();
-    } finally {
-      this.running--;
-      this.waiting.shift()?.();
-    }
-  }
-
-  private exec(args: string[], cwd: string, out: string) {
-    return new Promise<{ code: number | null; stderr: string; stopped: string }>(
-      (resolve, reject) => {
-        const typst = path.resolve(this.paths.toolsDir, "typst");
-        const child = spawn(...limited(typst, args, MAX_COMPILE_MB), {
-          cwd,
-          env: toolEnv(this.paths),
-          stdio: ["ignore", "ignore", "pipe"],
-        });
-        let stderr = "";
-        let stopped = "";
-        const stop = (why: string) => {
-          stopped ||= why;
-          child.kill("SIGKILL");
-        };
-        const timer = setTimeout(
-          () => stop("Compiling took longer than a minute and was stopped."),
-          TIMEOUT_MS,
-        );
-        const watch = setInterval(() => {
-          void folderSize(out).then((n) => n > MAX_OUTPUT && stop(TOO_LARGE));
-        }, 500);
-        const done = () => {
-          clearTimeout(timer);
-          clearInterval(watch);
-        };
-        child.stderr.on("data", (d: Buffer) => {
-          if (stderr.length < 64_000) stderr += d.toString();
-        });
-        child.on("error", (err) => {
-          done();
-          reject(err);
-        });
-        child.on("close", (code) => {
-          done();
-          resolve({ code, stderr, stopped });
-        });
-      },
-    );
+    return this.runner.tempDir();
   }
 
   /** Compiles to one file per page (PNG, SVG) or a single PDF, in page order. */
-  compile(format: ExportFormat, o: CompileOptions) {
-    return this.slot(async () => {
+  compile(format: ExportFormat, o: CompileOptions): Promise<Compiled> {
+    return this.runner.slot(async () => {
       const out = await this.tempDir();
       try {
         const target = path.join(out, format === "pdf" ? "out.pdf" : `{0p}.${format}`);
-        const { code, stderr, stopped } = await this.exec(
+        const { code, stderr, stopped } = await this.runner.exec(
+          path.resolve(this.paths.toolsDir, "typst"),
           [
             "compile",
             "--root",
@@ -157,8 +52,13 @@ export class TypstCli {
             path.join(o.root, o.main),
             target,
           ],
-          o.root,
-          out,
+          {
+            cwd: o.root,
+            env: toolEnv(this.paths),
+            maxMb: MAX_COMPILE_MB,
+            timeoutMs: TIMEOUT_MS,
+            out,
+          },
         );
         const messages = stderr
           .replaceAll(`${o.root}/`, "")
@@ -182,12 +82,29 @@ export class TypstCli {
     });
   }
 
-  async pdf(o: CompileOptions) {
+  async render(
+    format: ExportFormat,
+    o: CompileOptions & { maxPictures?: number },
+  ): Promise<Rendered> {
+    // Only the PDF tells the title and the number of pages.
     const { files, warnings } = await this.compile("pdf", o);
     const pdf = files[0];
     if (!pdf) throw new CompileError("Typst produced no PDF.");
-    return { pdf, warnings, ...pdfInfo(pdf) };
+    const info = pdfInfo(pdf);
+    checkPictures(format, info.pages, o.maxPictures);
+    return {
+      files: format === "pdf" ? files : (await this.compile(format, o)).files,
+      warnings,
+      errors: "",
+      ...info,
+    };
   }
+}
+
+/** Pictures are drawn one per page, so a long document would fill the disk. */
+export function checkPictures(format: ExportFormat, pages: number | null, max = Infinity) {
+  if (format !== "pdf" && (pages ?? 0) > max)
+    throw new UserError(422, `Choose up to ${max} pages, such as "1-100".`);
 }
 
 /** The title set with `#set document(title: …)` and the page count, from the PDF's metadata. */
