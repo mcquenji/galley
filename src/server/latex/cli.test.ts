@@ -1,16 +1,17 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createLogger } from "../logger.js";
 import { Runner } from "../tools/runner.js";
+import { TypstCli } from "../typst/cli.js";
 import { LatexCli, readRanges } from "./cli.js";
 
 // Only where LaTeX is installed: in the image with LATEX=1, and on GitHub.
 const dataDir = await mkdtemp(path.join(tmpdir(), "galley-latex-"));
 const runner = new Runner({ toolsDir: ".tools", dataDir });
 await runner.init();
-const found = await LatexCli.find(runner, createLogger("warn"));
+const found = await LatexCli.find(new TypstCli(runner), createLogger("warn"));
 afterAll(() => rm(dataDir, { recursive: true, force: true }));
 
 test("LaTeX is there if the tests are meant to cover it", () => {
@@ -101,6 +102,74 @@ describe.skipIf(!found).concurrent("compiling", () => {
     await expect(latex.render("pdf", await project({ "main.tex": doc("") }))).rejects.toThrow(
       "The document is empty.",
     );
+  });
+
+  const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>`;
+  const show = (...files: string[]) => files.map((f) => `\\includegraphics{${f}}`).join("\n\n");
+  test.for(["pdflatex", "xelatex", "lualatex"])(
+    "%s shows what Typst has drawn",
+    async (program) => {
+      const p = await project({
+        "src/main.tex": `% !TEX program = ${program}\n${doc(
+          show("fig/one.pdf", "fig/one", "../two.pdf", "logo", "../a/flow.drawio.pdf"),
+          "\\usepackage{graphicx}\\graphicspath{{../logos/}}",
+        )}`,
+        "src/fig/one.typ": '#import "/tools.typ": x\nFigure #x',
+        "tools.typ": "#let x = [Alpha]",
+        "two.typ": "Beta",
+        "logos/logo.svg": SVG,
+        "a/flow.drawio.svg": SVG,
+      });
+      const r = await latex.render("pdf", { ...p, main: "src/main.tex" });
+      expect(r.errors).toBe("");
+      const content = await text(r.files[0]);
+      expect(content.match(/Figure Alpha/g)).toHaveLength(2);
+      expect(content).toContain("Beta");
+      expect([...(r.figures?.keys() ?? [])]).toEqual([
+        "a/flow.drawio.pdf",
+        "logos/logo.pdf",
+        "src/fig/one.pdf",
+        "two.pdf",
+      ]);
+    },
+  );
+
+  test("a drawing wins over its old export, and is only made again when it has changed", async () => {
+    const p = await project({
+      "main.tex": doc(show("one.pdf"), "\\usepackage{graphicx}"),
+      "one.typ": "First",
+    });
+    const old = await latex.render("pdf", p);
+    await writeFile(path.join(p.root, "one.typ"), "Second");
+    await writeFile(path.join(p.root, "one.pdf"), old.figures?.get("one.pdf") ?? "");
+    expect(await text((await latex.render("pdf", p)).files[0])).toContain("Second");
+
+    const folder = latex.figures(path.join(dataDir, "tmp", `f${n++}`));
+    const made = async () => {
+      const { files, problems } = await folder.prepare(p);
+      expect(problems).toEqual([]);
+      expect(files).toEqual(["one.pdf"]);
+      return (await stat(folder.file("one.pdf"))).mtimeMs;
+    };
+    const first = await made();
+    expect(await made()).toBe(first);
+    await writeFile(path.join(p.root, "one.typ"), "Third");
+    expect(await made()).toBeGreaterThan(first);
+  });
+
+  test("mistakes in a figure are shown there, and only once", async () => {
+    const r = await latex.render(
+      "pdf",
+      await project({
+        "main.tex": doc(`Hi ${show("one.pdf", "logo.svg")}`, "\\usepackage{graphicx}"),
+        "one.typ": "A\n#nope",
+        "logo.svg": SVG,
+      }),
+    );
+    expect(r.errors.split("\n")).toEqual([
+      'main.tex:6: error: LaTeX can\'t read .svg files. Write "logo.pdf" instead, and Galley makes it from this one.',
+      "one.typ:2: error: unknown variable: nope",
+    ]);
   });
 
   test("a document sees nothing but its project", async () => {

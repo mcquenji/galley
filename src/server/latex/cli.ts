@@ -16,7 +16,8 @@ import {
   type Runner,
   TOO_LARGE,
 } from "../tools/runner.js";
-import { checkPictures } from "../typst/cli.js";
+import { checkPictures, type TypstCli } from "../typst/cli.js";
+import { type Drawn, FigureFolder, NO_FIGURES } from "./figures.js";
 import { describe, type Problem, readBibliographyLog, readLog } from "./log.js";
 
 const TIMEOUT_MS = 120_000;
@@ -49,6 +50,7 @@ const where = (tool: string) =>
 export interface BuildOptions extends CompileOptions {
   /** A folder that keeps what TeX writes, which makes the next run faster. */
   out: string;
+  figures?: Drawn;
 }
 export interface Build {
   /** Where the PDF is. Null if there is none. */
@@ -63,17 +65,20 @@ export interface Build {
  * not what is in a file or folder.
  */
 export class LatexCli implements Engine {
-  private constructor(readonly runner: Runner) {}
+  private constructor(
+    readonly runner: Runner,
+    private readonly typst: TypstCli,
+  ) {}
 
   /** Null if this server has no LaTeX, or could not keep documents apart. */
-  static async find(runner: Runner, log: Logger): Promise<LatexCli | null> {
+  static async find(typst: TypstCli, log: Logger): Promise<LatexCli | null> {
     if (!where("latexmk")) return null;
     const missing = TOOLS.filter((t) => !where(t));
     if (missing.length) {
       log.warn({ missing }, "LaTeX is off: programs are missing");
       return null;
     }
-    const cli = new LatexCli(runner);
+    const cli = new LatexCli(typst.runner, typst);
     if (await cli.isSafe()) return cli;
     log.warn("LaTeX is off: this system cannot confine it (Landlock needs Linux 5.13 or later)");
     return null;
@@ -127,8 +132,11 @@ export class LatexCli implements Engine {
     });
   }
 
+  /** Where the pictures of a document are made that LaTeX can't read. */
+  figures = (dir: string) => new FigureFolder(this.typst, dir);
+
   /** One run of latexmk, which calls TeX as often as it takes. Needs a slot of the runner. */
-  async build(o: BuildOptions): Promise<Build> {
+  async build({ figures = NO_FIGURES, ...o }: BuildOptions): Promise<Build> {
     const file = path.basename(o.main);
     // latexmk hands the name to a shell.
     if (!/^[\p{L}\p{N}_][\p{L}\p{N}_ .,+()-]*$/u.test(file))
@@ -148,6 +156,15 @@ export class LatexCli implements Engine {
     for (const dir of [".home", ".tmp"]) await mkdir(path.join(o.out, dir), { recursive: true });
     if (o.hasFonts) await writeFile(path.join(o.out, ".fonts.conf"), fontConfig(o.root));
 
+    // latexmk sees that a file has changed, but not that one it did not find is there now.
+    const names = [
+      ...all.filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)),
+      ...figures.files,
+    ].join("\n");
+    const before = await readFile(path.join(o.out, ".names"), "utf8").catch(() => null);
+    const isNew = before !== null && before !== names;
+    if (before !== names) await writeFile(path.join(o.out, ".names"), names);
+
     const stem = path.join(o.out, file.replace(/\.tex$/i, ""));
     const { stopped, stdout, stderr } = await this.sandboxed(
       "latexmk",
@@ -156,6 +173,7 @@ export class LatexCli implements Engine {
         "-norc",
         mode,
         "-f",
+        ...(isNew ? ["-g"] : []),
         "-interaction=nonstopmode",
         "-file-line-error",
         "-synctex=1",
@@ -165,10 +183,14 @@ export class LatexCli implements Engine {
       ],
       {
         cwd,
-        read: [o.root],
+        read: [o.root, ...(figures.dir ? [figures.dir] : [])],
         write: o.out,
         env: {
           OSFONTDIR: o.root,
+          // Before the project's own files: a PDF there may be an old export of the same figure.
+          ...(figures.dir
+            ? { TEXINPUTS: `${path.join(figures.dir, path.dirname(o.main))}:.:` }
+            : {}),
           ...(o.hasFonts ? { FONTCONFIG_FILE: path.join(o.out, ".fonts.conf") } : {}),
         },
       },
@@ -187,8 +209,9 @@ export class LatexCli implements Engine {
     const utf8 = (s: string) => Buffer.from(s, "latin1").toString("utf8");
     const log = utf8(await read(`${stem}.log`));
     const problems = [
+      ...figures.problems,
       ...readBibliographyLog(utf8(await read(`${stem}.blg`)), bibs, o.main),
-      ...readLog(log, { main: o.main, relative }),
+      ...readLog(log, { main: o.main, relative }).filter((p) => !figures.isKnown(p.message)),
     ].map((p) => ({ ...p, message: p.message.replaceAll(`${o.root}/`, "") }));
     // The PDF of an earlier run stays if this one has failed.
     const pdf =
@@ -214,11 +237,33 @@ export class LatexCli implements Engine {
     return this.render(format, o);
   }
 
-  render(format: ExportFormat, o: CompileOptions & { maxPictures?: number }): Promise<Rendered> {
+  async render(
+    format: ExportFormat,
+    o: CompileOptions & { maxPictures?: number },
+  ): Promise<Rendered> {
+    const drawings = await this.runner.tempDir();
+    try {
+      const folder = this.figures(drawings);
+      const figures = await folder.prepare(o);
+      const result = await this.pages(format, o, figures);
+      const files = await Promise.all(
+        figures.files.map(async (f) => [f, await readFile(folder.file(f))] as const),
+      );
+      return { ...result, figures: new Map(files) };
+    } finally {
+      await rm(drawings, { recursive: true, force: true });
+    }
+  }
+
+  private pages(
+    format: ExportFormat,
+    o: CompileOptions & { maxPictures?: number },
+    figures: Drawn,
+  ): Promise<Rendered> {
     return this.runner.slot(async () => {
       const dir = await this.runner.tempDir();
       try {
-        const { pdf, problems } = await this.build({ ...o, out: dir });
+        const { pdf, problems } = await this.build({ ...o, out: dir, figures });
         const of = (s: Problem["severity"]) => describe(problems.filter((p) => p.severity === s));
         if (!pdf) throw new CompileError(of("error"));
         const source = await readFile(path.join(o.root, o.main), "utf8");

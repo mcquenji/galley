@@ -7,19 +7,17 @@ import type { Engine, Runner } from "./runner.js";
 
 /** What compiles the documents of this server. */
 export class Engines {
-  readonly typst: TypstCli;
-
   private constructor(
     readonly runner: Runner,
+    readonly typst: TypstCli,
     /** Null on servers that were set up without it. */
     readonly latex: LatexCli | null,
-  ) {
-    this.typst = new TypstCli(runner);
-  }
+  ) {}
 
   static async start(runner: Runner, log: Logger) {
     await runner.init();
-    return new Engines(runner, await LatexCli.find(runner, log));
+    const typst = new TypstCli(runner);
+    return new Engines(runner, typst, await LatexCli.find(typst, log));
   }
 
   get paths() {
