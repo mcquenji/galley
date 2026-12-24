@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Galley, a self-hosted editor for Typst</title>
+    <meta
+      name="description"
+      content="Write Typst documents together and see the finished page as you type. Open source, on your own server."
+    />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#dce6ea" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c1a20" />
+    <meta property="og:title" content="Galley, a self-hosted editor for Typst" />
+    <meta
+      property="og:description"
+      content="Write Typst documents together and see the finished page as you type."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://galley.mcquenji.dev/" />
+    <meta property="og:image" content="https://galley.mcquenji.dev/shots/card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://galley.mcquenji.dev/" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/libre-franklin-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="demo.js"></script>
+  </head>
+  <body>
+    <header class="top wrap">
+      <a class="brand" href="./">
+        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+          <g class="y"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+          <g class="c"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+          <g class="m"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+          <g class="k"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+        </svg>
+        Galley
+      </a>
+      <nav>
+        <a href="#run">Run your own</a>
+        <a href="https://github.com/mcquenji/galley">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero wrap">
+        <h1>Write Typst together and watch the page set itself</h1>
+        <div class="lede">
+          <p>
+            Galley is an editor for <a href="https://typst.app/docs/">Typst</a> documents that runs
+            on your own server. Everyone types in the same source, and the finished page keeps up
+            beside it.
+          </p>
+          <p class="actions">
+            <a class="button" href="#run">Run your own</a>
+            <a href="https://github.com/mcquenji/galley">Read the source on GitHub</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="table" aria-label="Demo: a document being typed">
+        <div class="wrap bench">
+          <div class="desk">
+            <pre class="source" id="source"><code><b>= Heat in a rod</b>
+
+One end of a copper rod sits in ice, the
+other in boiling water. The temperature
+follows
+
+<i class="math">$ (partial u)/(partial t)
+  = alpha (partial^2 u)/(partial x^2) $</i>
+
+where <i class="math">$alpha$</i> says how fast copper evens
+out a difference, as in <i class="ref">@profile</i>.
+
+<i class="fn">#figure</i>(
+  <i class="fn">plot</i>(at: (<i class="num">60</i>, <i class="num">300</i>, <i class="num">3000</i>)),
+  caption: [The profile straightens.],
+) <i class="ref">&lt;profile&gt;</i></code></pre>
+            <div class="scrub" id="scrub" hidden>
+              <svg class="mark" id="state" viewBox="0 0 24 24" aria-hidden="true">
+                <g class="y"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+                <g class="c"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+                <g class="m"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+                <g class="k"><circle cx="12" cy="12" r="5" /><path d="M12 2.5v19M2.5 12h19" /></g>
+              </svg>
+              <label for="typed">Drag to rewind the typing</label>
+              <input id="typed" type="range" min="0" step="1" />
+              <button id="play" type="button">Type it again</button>
+            </div>
+          </div>
+          <div class="sheet">
+            <img
+              id="page"
+              src="demo/35.svg"
+              width="397"
+              height="465"
+              alt="The finished page: a heading, two sentences, the heat equation and a plot of three temperature profiles."
+            />
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap part">
+        <div class="say">
+          <h2>Several people, one document</h2>
+          <p>
+            Share a project with people or by link, to edit or only to view. Everyone sees
+            everyone's cursor.
+          </p>
+          <p>
+            Click a word on the page to jump to its source. Completion, hover docs and problems come
+            from Tinymist, Typst's language server.
+          </p>
+          <p>
+            When nobody has typed for five minutes, Galley keeps a version. Compare them, name the
+            good ones, and go back when you need to.
+          </p>
+        </div>
+        <picture class="shot">
+          <source srcset="shots/editor-dark.webp" media="(prefers-color-scheme: dark)" />
+          <img
+            src="shots/editor-light.webp"
+            width="1920"
+            height="1200"
+            loading="lazy"
+            alt="The editor: files on the left, Typst source with another person's cursor in the middle, the finished page on the right."
+          />
+        </picture>
+      </section>
+
+      <section class="wrap part flip">
+        <div class="say">
+          <h2>Draw a figure by hand, keep it as code</h2>
+          <p>
+            Flowcharts, state machines, class diagrams, circuits and free drawings are made on a
+            canvas. Each gesture is a small edit to plain Typst code, so the figure stays yours to
+            change in either place. It also opens figures that are already in your document.
+          </p>
+          <p>
+            Plots are set up in a form, from formulas or tables. Diagrams can also be written in
+            Mermaid, Graphviz, D2 or WaveDrom, or drawn in draw.io.
+          </p>
+        </div>
+        <picture class="shot">
+          <source srcset="shots/figure-dark.webp" media="(prefers-color-scheme: dark)" />
+          <img
+            src="shots/figure-light.webp"
+            width="1920"
+            height="1200"
+            loading="lazy"
+            alt="The figure canvas: shapes to pick on the left, a small diagram on a grid, colors and borders on the right."
+          />
+        </picture>
+      </section>
+
+      <section class="table agents">
+        <div class="wrap">
+          <h2>AI apps work in the document you have open</h2>
+          <div class="columns">
+            <p>
+              Connect Claude, Cursor or any other app that speaks MCP to <code>/mcp</code> on your
+              server. Its changes appear in the source while you watch, like anyone else's.
+            </p>
+            <p>
+              It can search projects, edit files, compile, and look at the rendered page to check
+              its own work.
+            </p>
+            <p>
+              You approve each app and choose whether it may write. A version is saved before its
+              first change, and you can disconnect it at any time.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap more">
+        <h2>What else it does</h2>
+        <dl>
+          <div>
+            <dt>Moves in from typst.app</dt>
+            <dd>Import several projects at once, or any project as a ZIP.</dd>
+          </div>
+          <div>
+            <dt>Starts from a template</dt>
+            <dd>Built-in ones, any from Typst Universe, or your own, shared with everyone.</dd>
+          </div>
+          <div>
+            <dt>Keeps paths right</dt>
+            <dd>Rename or move a file, and the source that uses it is updated.</dd>
+          </div>
+          <div>
+            <dt>Takes dropped files</dt>
+            <dd>Drag a file into the source or onto the page. Galley writes the code for it.</dd>
+          </div>
+          <div>
+            <dt>Exports</dt>
+            <dd>PDF, PNG, SVG or the whole project, named after the document's title.</dd>
+          </div>
+          <div>
+            <dt>Works at night and on phones</dt>
+            <dd>Light and dark themes, and a layout for small screens.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="wrap run" id="run">
+        <div class="say">
+          <h2>Run your own</h2>
+          <p>
+            There is no hosted version. Galley is one container and a Postgres database, behind a
+            reverse proxy with HTTPS.
+          </p>
+          <p>
+            People sign in with Google, Microsoft, GitHub, GitLab, Discord, Zitadel or any OpenID
+            Connect server. List the addresses or domains you want to let in; without a list,
+            everyone with an account there can.
+          </p>
+          <p>
+            <a href="https://github.com/mcquenji/galley#deploy">All settings are in the README</a>
+          </p>
+        </div>
+        <pre class="source"><code>git clone https://github.com/mcquenji/galley
+cd galley
+docker build -t galley .
+
+cat &gt; galley.env &lt;&lt;END
+DATABASE_URL=<i class="num">postgres://user:password@host/galley</i>
+BETTER_AUTH_URL=<i class="num">https://galley.example.com</i>
+BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+GITHUB_CLIENT_ID=<i class="num">…</i>
+GITHUB_CLIENT_SECRET=<i class="num">…</i>
+ACCESS_EMAILS=<i class="num">@example.com</i>
+END
+
+docker run -d --name galley --env-file galley.env \
+  -p 127.0.0.1:3000:3000 -v galley-data:/data galley</code></pre>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <p class="colophon">
+        Galley is free software under the
+        <a href="https://github.com/mcquenji/galley/blob/main/LICENSE">MIT license</a>. A galley is
+        the tray that held set type, and the first proof pulled from it. Galley is not affiliated with Typst GmbH.
+      </p>
+    </footer>
+  </body>
+</html>

@@ -2,6 +2,8 @@
 
 # Galley
 
+[galley.mcquenji.dev](https://galley.mcquenji.dev)
+
 A self-hosted editor for [Typst](https://typst.app) documents: write together, see the finished pages while typing, and let AI apps help over MCP.
 
 - Source with completion, hover docs, problems and formatting from [Tinymist](https://github.com/Myriad-Dreamin/tinymist), next to a live preview. Click in the preview to jump to the source; Ctrl+J goes the other way.
@@ -82,6 +84,7 @@ Zitadel goes by roles instead of the list. Its app is an OIDC web app with PKCE 
 - `src/server/typst`: compiling with the Typst CLI in a restricted working folder.
 - `src/web`: the interface, with React and CodeMirror.
 - `starters`: the built-in templates. Each folder is a project plus a `starter.json`.
+- `site`: the about page, published to GitHub Pages on every push to `main` that changes it.
 
 The preview and draw.io run in sandboxed frames with their own origin, so a document cannot reach the session of the person viewing it.
 

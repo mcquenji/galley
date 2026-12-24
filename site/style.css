@@ -1,0 +1,442 @@
+@font-face {
+  font-family: "Libre Franklin";
+  src: url("fonts/libre-franklin-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("fonts/commit-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("fonts/commit-mono-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* The colors of the app: a light table by day, a darkroom by night. */
+:root {
+  color-scheme: light dark;
+  --table: light-dark(#dce6ea, #0c1a20);
+  --surface: light-dark(#f5f9fa, #12242b);
+  --line: light-dark(#c2d1d7, #2a444e);
+  --ink: light-dark(#10262e, #e2edf0);
+  --muted: light-dark(#4c646c, #93abb3);
+  --cyan: light-dark(#00718f, #4cc9ea);
+  --cyan-ink: light-dark(#ffffff, #06222b);
+  --code-ref: light-dark(#8a4a00, #f2b56b);
+  --code-fn: light-dark(#00607a, #6fd3ee);
+  --code-math: light-dark(#5a3fa8, #c0aeff);
+  --mono: "Commit Mono", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font:
+    400 1.0625rem / 1.55 "Libre Franklin",
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+a {
+  color: inherit;
+  text-decoration-color: var(--cyan);
+  text-underline-offset: 0.2em;
+}
+a:hover {
+  color: var(--cyan);
+}
+:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+h1,
+h2,
+p,
+dl,
+dd,
+pre {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(2.5rem, 6.6vw, 5.25rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+h2 {
+  font-size: clamp(1.7rem, 3.2vw, 2.4rem);
+  font-weight: 750;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.wrap {
+  width: min(100% - 2.5rem, 76rem);
+  margin-inline: auto;
+}
+
+/* Header */
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 1.25rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  text-decoration: none;
+}
+.top nav {
+  display: flex;
+  gap: 1.5rem;
+}
+.top nav a {
+  padding-block: 0.6rem;
+  text-decoration: none;
+}
+.top nav a:hover {
+  text-decoration: underline;
+}
+
+/* The registration mark: its plates drift apart while the page is not set. */
+.mark {
+  width: 1.75rem;
+  flex: none;
+  overflow: visible;
+  fill: none;
+  stroke-width: 1.7;
+}
+.mark g {
+  mix-blend-mode: multiply;
+  transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.2, 1.2);
+}
+.mark .c {
+  stroke: light-dark(#00a5cc, #1fb6dc);
+  transform: translate(-1.5px, -1.2px);
+}
+.mark .m {
+  stroke: light-dark(#e6397a, #ff5c93);
+  transform: translate(1.5px, 1.2px);
+}
+.mark .y {
+  stroke: light-dark(#f0c020, #e0b530);
+}
+.mark .k {
+  stroke: var(--ink);
+}
+#state.set g {
+  transform: none;
+}
+#state:not(.set) .c {
+  transform: translate(-3.5px, -2.5px);
+}
+#state:not(.set) .m {
+  transform: translate(3.5px, 2px);
+}
+#state:not(.set) .y {
+  transform: translate(-1px, 3.5px);
+}
+
+/* Hero */
+.hero {
+  display: grid;
+  grid-template-columns: 1.9fr 1fr;
+  gap: 2rem 4rem;
+  align-items: end;
+  padding-block: clamp(2.5rem, 7vw, 6rem) clamp(2.5rem, 5vw, 4rem);
+}
+.lede p {
+  max-width: 34ch;
+  font-size: 1.125rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem 1.4rem;
+  margin-top: 1.5rem;
+}
+.lede .actions {
+  max-width: none;
+  font-size: 1rem;
+}
+.button {
+  padding: 0.7rem 1.15rem;
+  border-radius: 6px;
+  background: var(--cyan);
+  color: var(--cyan-ink);
+  font-weight: 650;
+  text-decoration: none;
+}
+.button:hover {
+  color: var(--cyan-ink);
+  filter: brightness(1.1);
+}
+
+/* The light table, with the source and its page */
+.table {
+  background: var(--table);
+  border-block: 1px solid var(--line);
+}
+.bench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(2rem, 5vw, 5rem);
+  align-items: center;
+  padding-block: clamp(2.5rem, 5vw, 4.5rem);
+}
+.source {
+  overflow-x: auto;
+  font: 400 clamp(0.8rem, 1.25vw, 1rem) / 1.75 var(--mono);
+  tab-size: 2;
+}
+.source code {
+  font: inherit;
+}
+.source b {
+  font-weight: 700;
+}
+.source i {
+  font-style: normal;
+}
+.math {
+  color: var(--code-math);
+}
+.fn {
+  color: var(--code-fn);
+}
+.ref {
+  color: var(--code-math);
+}
+.num {
+  color: var(--code-ref);
+}
+.source .later {
+  visibility: hidden;
+}
+.source .caret {
+  box-shadow: 2px 0 0 var(--cyan);
+}
+.scrub {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  max-width: 32rem;
+  margin-top: 2rem;
+}
+.scrub[hidden] {
+  display: none;
+}
+.scrub .mark {
+  grid-row: span 2;
+  width: 2.4rem;
+}
+.scrub label {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+.scrub input {
+  width: 100%;
+  height: 2rem;
+  margin: 0;
+  accent-color: var(--cyan);
+}
+.scrub button {
+  min-height: 2.5rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.scrub button:hover {
+  border-color: var(--cyan);
+}
+/* A sheet with crop marks. Paper is white at night, too. */
+.sheet {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 31rem);
+}
+.sheet img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgb(16 38 46 / 0.15),
+    0 14px 30px -16px rgb(16 38 46 / 0.5);
+}
+.sheet::before {
+  --l: 14px;
+  --w: 1.5px;
+  content: "";
+  position: absolute;
+  inset: -12px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--cyan) 0 0) 12px 0 / var(--w) var(--l),
+    linear-gradient(var(--cyan) 0 0) 0 12px / var(--l) var(--w),
+    linear-gradient(var(--cyan) 0 0) calc(100% - 12px) 0 / var(--w) var(--l),
+    linear-gradient(var(--cyan) 0 0) 100% 12px / var(--l) var(--w),
+    linear-gradient(var(--cyan) 0 0) 12px 100% / var(--w) var(--l),
+    linear-gradient(var(--cyan) 0 0) 0 calc(100% - 12px) / var(--l) var(--w),
+    linear-gradient(var(--cyan) 0 0) calc(100% - 12px) 100% / var(--w) var(--l),
+    linear-gradient(var(--cyan) 0 0) 100% calc(100% - 12px) / var(--l) var(--w);
+  background-repeat: no-repeat;
+}
+
+/* Parts with a picture of the app */
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  gap: 2rem clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+  padding-block: clamp(3.5rem, 8vw, 7rem) 0;
+}
+.part.flip {
+  grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr);
+  padding-bottom: clamp(3.5rem, 8vw, 7rem);
+}
+.flip .say {
+  order: 2;
+}
+.say p {
+  max-width: 44ch;
+  margin-top: 1rem;
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.agents .wrap {
+  padding-block: clamp(3rem, 6vw, 5rem);
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.25rem clamp(1.5rem, 4vw, 3.5rem);
+  margin-top: 1.75rem;
+}
+.columns code {
+  font: 400 0.95em var(--mono);
+}
+
+.more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  gap: 2rem clamp(2rem, 5vw, 4.5rem);
+  padding-block: clamp(3.5rem, 8vw, 7rem);
+}
+.more dl {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.75rem clamp(1.5rem, 4vw, 3.5rem);
+}
+.more dt {
+  font-weight: 700;
+}
+.more dd {
+  max-width: 40ch;
+  color: var(--muted);
+}
+
+.run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 2rem clamp(2rem, 5vw, 4.5rem);
+  align-items: start;
+  padding-block: clamp(2.5rem, 5vw, 4rem);
+  border-top: 1px solid var(--line);
+}
+.run .source {
+  padding: 1.4rem 1.5rem;
+  border-radius: 8px;
+  background: var(--table);
+  font-size: 0.875rem;
+}
+
+footer {
+  padding-block: 2rem 3.5rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+.colophon {
+  max-width: 68ch;
+}
+
+@media (max-width: 56rem) {
+  .hero,
+  .bench,
+  .part,
+  .part.flip,
+  .more,
+  .run {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flip .say {
+    order: 0;
+  }
+  .columns {
+    grid-template-columns: 1fr;
+  }
+  .lede p {
+    max-width: 48ch;
+  }
+}
+@media (max-width: 34rem) {
+  .more dl {
+    grid-template-columns: 1fr;
+  }
+  .scrub {
+    grid-template-columns: auto 1fr;
+  }
+  .scrub button {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .top nav {
+    gap: 1.1rem;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .mark g {
+    mix-blend-mode: screen;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .mark g {
+    transition: none;
+  }
+}
