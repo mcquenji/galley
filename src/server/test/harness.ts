@@ -12,7 +12,7 @@ import * as encoding from "lib0/encoding";
 import WebSocket from "ws";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
-import { AWARENESS, type ServerEvent, SYNC } from "../../shared/protocol.js";
+import { AWARENESS, type Me, type ServerEvent, SYNC } from "../../shared/protocol.js";
 import { createApp } from "../app.js";
 import { compose } from "../compose.js";
 import { createDb, runMigrations, schema } from "../db/index.js";
@@ -20,6 +20,7 @@ import { createSessionCookie } from "../dev/cookie.js";
 import { loadEnv } from "../env.js";
 import { createLogger } from "../logger.js";
 import { mountSockets } from "../sockets.js";
+import { type Identity, startIdp } from "./idp.js";
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -35,15 +36,20 @@ export async function startServer() {
   const dataDir = await mkdtemp(path.join(tmpdir(), "galley-test-"));
   const secret = "test-secret-test-secret-test-secret-1234";
   const base = `http://localhost:${port}`;
+  const idp = await startIdp();
   const env = loadEnv({
     NODE_ENV: "test",
     DATABASE_URL:
       process.env.TEST_DATABASE_URL ?? "postgres://galley:galley@localhost:5437/galley_test",
     BETTER_AUTH_URL: base,
     BETTER_AUTH_SECRET: secret,
-    ZITADEL_ISSUER: "https://idp.example.org",
+    ZITADEL_ISSUER: idp.url,
     ZITADEL_CLIENT_ID: "test",
     ZITADEL_PROJECT_ID: "1",
+    OIDC_ISSUER: idp.url,
+    OIDC_CLIENT_ID: "galley",
+    OIDC_CLIENT_SECRET: "shh",
+    ACCESS_EMAILS: "@example.org, guest@example.com",
     DATA_DIR: dataDir,
     LOG_LEVEL: process.env.TEST_LOG ?? "fatal",
   });
@@ -66,6 +72,40 @@ export async function startServer() {
     base,
     db,
     deps,
+    idp,
+    /** Goes through the whole sign-in, like a browser. */
+    async signIn(provider: string, identity: Identity) {
+      idp.next = identity;
+      const jar = new Map<string, string>();
+      const go = async (url: string, init: RequestInit = {}) => {
+        const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+        const res = await fetch(url, {
+          ...init,
+          redirect: "manual",
+          headers: { ...init.headers, cookie, origin: base },
+        });
+        for (const c of res.headers.getSetCookie()) {
+          const [pair = ""] = c.split(";");
+          const at = pair.indexOf("=");
+          jar.set(pair.slice(0, at), pair.slice(at + 1));
+        }
+        return res;
+      };
+      const start = await go(`${base}/api/auth/sign-in/social`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, callbackURL: "/", errorCallbackURL: "/sign-in" }),
+      });
+      const { url } = (await start.json()) as { url: string };
+      const callback = (await fetch(url, { redirect: "manual" })).headers.get("location") ?? "";
+      const end = new URL((await go(callback)).headers.get("location") ?? "", base);
+      const me = await go(`${base}/api/me`);
+      return {
+        error: end.searchParams.get("error"),
+        me: me.ok ? ((await me.json()) as Me) : null,
+        status: async () => (await go(`${base}/api/me`)).status,
+      };
+    },
     async user(name: string, roles = ["student"]) {
       const [u] = await db
         .insert(schema.user)
@@ -99,6 +139,7 @@ export async function startServer() {
       await deps.rooms.shutdown();
       server.closeAllConnections();
       server.close();
+      idp.stop();
       await pool.end();
       await rm(dataDir, { recursive: true, force: true });
     },

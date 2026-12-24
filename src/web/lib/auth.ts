@@ -11,9 +11,9 @@ export const authClient = createAuthClient({
 /** Only paths of this app, so a crafted link cannot send people elsewhere. */
 export const safePath = (p: string | null | undefined) => (p && /^\/(?![/\\])/.test(p) ? p : "/");
 
-export const signIn = (next = "/") =>
+export const signIn = (provider: string, next = "/") =>
   authClient.signIn.social({
-    provider: "zitadel",
+    provider,
     callbackURL: safePath(next),
     errorCallbackURL: "/sign-in",
   });

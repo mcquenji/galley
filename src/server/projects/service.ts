@@ -63,6 +63,8 @@ export class Projects {
     readonly rooms: Rooms,
     private readonly starters: Starters,
     private readonly universe: Universe,
+    /** Whether people can look each other up by name. Not if everyone can sign up. */
+    private readonly searchable: boolean,
   ) {}
 
   // ── Access ─────────────────────────────────────────────────────────────
@@ -449,18 +451,19 @@ export class Projects {
             .from(shareLink)
             // An editor may hand on what they have, and no more is possible.
             .where(eq(shareLink.projectId, id));
-    return { owner, members, links };
+    return { owner, members, links, searchable: this.searchable };
   }
 
   /** People who have used Galley before, for the share dialog. */
   async people(userId: string, query: string): Promise<Person[]> {
     const q = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
+    const match = this.searchable
+      ? or(sql`${user.name} ilike ${q}`, sql`${user.email} ilike ${q}`)
+      : eq(user.email, query.trim().toLowerCase());
     return this.db
       .select({ id: user.id, name: user.name, email: user.email, image: user.image })
       .from(user)
-      .where(
-        and(ne(user.id, userId), or(sql`${user.name} ilike ${q}`, sql`${user.email} ilike ${q}`)),
-      )
+      .where(and(ne(user.id, userId), match))
       .orderBy(asc(user.name))
       .limit(8);
   }

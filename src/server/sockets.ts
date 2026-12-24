@@ -60,7 +60,7 @@ export function mountSockets(server: Server, deps: Deps, recheckMs = RECHECK_MS)
           clients: new Set<number>(),
         };
         keepAlive(ws);
-        // Signing out, or losing a role in Zitadel or in the project, ends open editors, too.
+        // Signing out, or losing access to Galley or to the project, ends open editors, too.
         const recheck = setInterval(() => {
           void accessEnded(headers, project, role)
             .then((reason) => reason && room.disconnect((c) => c.id === conn.id, reason))

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import {
   account,
@@ -6,15 +6,21 @@ import {
   oauthConsent,
   oauthRefreshToken,
   session,
+  user,
   userAccess,
 } from "../db/schema/index.js";
 import type { Logger } from "../logger.js";
 import { decodeJwtClaims, rolesFromClaims } from "./roles.js";
 
 export interface AccessPolicy {
-  projectId: string;
-  /** Any one of these lets a user in. */
+  /** The Zitadel project with the roles, or null without Zitadel. */
+  projectId: string | null;
+  /** Any one of these lets a user in through Zitadel. */
   roles: string[];
+  /** The other providers in use. They have no roles, so the address decides. */
+  providers: string[];
+  /** Addresses and `@domains` that may use those. Empty: everyone. */
+  emails: string[];
   /** How long a role check is trusted before asking Zitadel again. */
   recheckAfterMs: number;
   /** If Zitadel is unreachable, how long the last good answer stays valid. */
@@ -24,7 +30,12 @@ export interface AccessPolicy {
 export const DEFAULT_RECHECK_MS = 10 * 60_000;
 export const DEFAULT_OUTAGE_GRACE_MS = 24 * 60 * 60_000;
 
-export type DenyCode = "missing_role" | "access_revoked" | "idp_unavailable";
+export type DenyCode =
+  | "missing_role"
+  | "access_revoked"
+  | "idp_unavailable"
+  | "email_not_allowed"
+  | "email_not_verified";
 export type AccessDecision = { ok: true } | { ok: false; code: DenyCode };
 
 /** Thrown when Zitadel definitively refuses a refresh (revoked grant, deactivated user). */
@@ -38,12 +49,19 @@ export const DENY_MESSAGES: Record<DenyCode, string> = {
   missing_role: "Your account isn't in the group that can use Galley. Ask the admin for access.",
   access_revoked: "Your sign-in is no longer valid. Sign in again.",
   idp_unavailable: "The sign-in service can't be reached. Try again shortly.",
+  email_not_allowed:
+    "Your email address isn't on the list for this Galley. Ask the admin for access.",
+  email_not_verified: "Confirm your email address with this provider first, then sign in again.",
 };
 
 /**
- * Who may use Galley. Checked when a session is created and rechecked against
- * Zitadel while it is used, so removing the role or deactivating the user in
- * Zitadel locks them out within `recheckAfterMs`.
+ * Who may use Galley. Someone with accounts at several providers needs only one
+ * that lets them in.
+ *
+ * Zitadel goes by roles. They are checked when a session is created and
+ * rechecked while it is used, so removing the role or deactivating the user in
+ * Zitadel locks them out within `recheckAfterMs`. The other providers go by the
+ * verified address, which is compared with the allowlist on every request.
  */
 export class AccessService {
   /** Set once Better Auth exists; returns a fresh ID token from Zitadel. */
@@ -66,14 +84,44 @@ export class AccessService {
       : { ok: false, code: "missing_role" };
   }
 
+  /** Whether everyone on the internet can get an account. */
+  get isOpen() {
+    return this.policy.providers.length > 0 && !this.policy.emails.length;
+  }
+
+  /** Whether an address may be used with a provider that has no roles. */
+  decideEmail(email: string | null | undefined, verified: boolean): AccessDecision {
+    // Others find and invite people by their address, so it has to be theirs.
+    if (!email || !verified) return { ok: false, code: "email_not_verified" };
+    const address = email.toLowerCase();
+    const domain = address.slice(address.lastIndexOf("@"));
+    const { emails } = this.policy;
+    return !emails.length || emails.includes(address) || emails.includes(domain)
+      ? { ok: true }
+      : { ok: false, code: "email_not_allowed" };
+  }
+
+  private async allowedByEmail(userId: string): Promise<boolean> {
+    if (!this.policy.providers.length) return false;
+    const [row] = await this.db
+      .select({ email: user.email, verified: user.emailVerified })
+      .from(user)
+      .innerJoin(account, eq(account.userId, user.id))
+      .where(and(eq(user.id, userId), inArray(account.providerId, this.policy.providers)))
+      .limit(1);
+    return row !== undefined && this.decideEmail(row.email, row.verified).ok;
+  }
+
   /** Called before Better Auth creates a session. */
   async onSignIn(userId: string): Promise<AccessDecision> {
+    if (await this.allowedByEmail(userId)) return { ok: true };
     const [acct] = await this.db
       .select({ idToken: account.idToken })
       .from(account)
       .where(and(eq(account.userId, userId), eq(account.providerId, ZITADEL_PROVIDER_ID)));
     const claims = decodeJwtClaims(acct?.idToken);
-    const roles = claims ? rolesFromClaims(claims, this.policy.projectId) : [];
+    const { projectId } = this.policy;
+    const roles = claims && projectId ? rolesFromClaims(claims, projectId) : [];
     await this.store(userId, roles);
     const decision = this.decide(roles);
     return decision.ok ? decision : this.revoke(userId, decision.code);
@@ -89,6 +137,7 @@ export class AccessService {
   }
 
   private async checkOnce(userId: string): Promise<AccessDecision> {
+    if (await this.allowedByEmail(userId)) return { ok: true };
     const [row] = await this.db.select().from(userAccess).where(eq(userAccess.userId, userId));
     if (!row) return this.revoke(userId, "access_revoked");
     const age = this.now().getTime() - row.checkedAt.getTime();
@@ -106,7 +155,7 @@ export class AccessService {
       return { ok: false, code: "idp_unavailable" };
     }
     const claims = decodeJwtClaims(idToken);
-    if (!claims) return this.revoke(userId, "access_revoked");
+    if (!claims || !this.policy.projectId) return this.revoke(userId, "access_revoked");
     const roles = rolesFromClaims(claims, this.policy.projectId);
     await this.store(userId, roles);
     const d = this.decide(roles);

@@ -1,7 +1,13 @@
 import path from "node:path";
 import type { Deps } from "./api.js";
-import { AccessService, DEFAULT_OUTAGE_GRACE_MS, DEFAULT_RECHECK_MS } from "./auth/access.js";
+import {
+  AccessService,
+  DEFAULT_OUTAGE_GRACE_MS,
+  DEFAULT_RECHECK_MS,
+  ZITADEL_PROVIDER_ID,
+} from "./auth/access.js";
 import { createAuth } from "./auth/auth.js";
+import { providersFrom } from "./auth/providers.js";
 import { createZitadelRefresher } from "./auth/zitadel.js";
 import type { Db } from "./db/index.js";
 import type { Env } from "./env.js";
@@ -23,29 +29,33 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
   });
   await typst.init();
 
+  const providers = providersFrom(env);
   const access = new AccessService(
     db,
     {
-      projectId: env.ZITADEL_PROJECT_ID,
+      projectId: env.ZITADEL_PROJECT_ID ?? null,
       roles: env.ACCESS_ROLES,
+      providers: providers.list.map((p) => p.id).filter((id) => id !== ZITADEL_PROVIDER_ID),
+      emails: env.ACCESS_EMAILS,
       recheckAfterMs: DEFAULT_RECHECK_MS,
       outageGraceMs: DEFAULT_OUTAGE_GRACE_MS,
     },
     log,
   );
-  access.refreshIdToken = createZitadelRefresher({
-    db,
-    issuer: env.ZITADEL_ISSUER,
-    clientId: env.ZITADEL_CLIENT_ID,
-  });
+  if (env.ZITADEL_ISSUER && env.ZITADEL_CLIENT_ID)
+    access.refreshIdToken = createZitadelRefresher({
+      db,
+      issuer: env.ZITADEL_ISSUER,
+      clientId: env.ZITADEL_CLIENT_ID,
+    });
+  if (access.isOpen)
+    log.warn("everyone with an account at a sign-in provider can use Galley: see ACCESS_EMAILS");
   const auth = createAuth({
     db,
     access,
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
-    zitadelIssuer: env.ZITADEL_ISSUER,
-    zitadelClientId: env.ZITADEL_CLIENT_ID,
-    zitadelProjectId: env.ZITADEL_PROJECT_ID,
+    providers,
     rateLimit: env.NODE_ENV !== "test",
   });
 
@@ -57,11 +67,12 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
   };
   const starters = new Starters(path.resolve(env.STARTERS_DIR), typst);
   const universe = new Universe(typst);
-  const projects = new Projects(db, rooms, starters, universe);
+  const projects = new Projects(db, rooms, starters, universe, !access.isOpen);
   const versions = new Versions(db, rooms, log, env.VERSION_IDLE_MINUTES * 60_000);
   return {
     db,
     auth,
+    signInProviders: providers.list,
     access,
     rooms,
     projects,

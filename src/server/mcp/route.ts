@@ -20,7 +20,7 @@ interface AgentExtra {
 /**
  * Mounts /mcp and the OAuth discovery documents. Agents authenticate with
  * opaque bearer tokens issued by Galley's own authorization server; every
- * call re-checks the token, the user's consent and the Zitadel role.
+ * call re-checks the token, the user's consent and their access.
  */
 export function mountMcp(app: Hono, deps: Deps) {
   const resource = mcpResource(deps.baseURL);

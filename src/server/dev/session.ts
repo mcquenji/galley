@@ -1,7 +1,7 @@
 /**
  * Development helper: creates (or reuses) a user with the right role and a
  * session, and prints a signed session cookie, so the app can be used without
- * Zitadel. Set the cookie for `localhost` in the browser.
+ * a provider. Set the cookie for `localhost` in the browser.
  *
  *   pnpm dev:session "Alex Doe" alex@example.com
  *

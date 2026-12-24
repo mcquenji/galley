@@ -3,7 +3,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { baseName, extension } from "../shared/doc.js";
-import type { Me, Settings } from "../shared/protocol.js";
+import type { Me, Settings, SignInProvider } from "../shared/protocol.js";
 import { type AccessService, DENY_MESSAGES } from "./auth/access.js";
 import type { Auth } from "./auth/auth.js";
 import { listConnections, revokeConnection } from "./auth/connections.js";
@@ -26,6 +26,7 @@ import { contentDisposition } from "./typst/cli.js";
 export interface Deps {
   db: Db;
   auth: Auth;
+  signInProviders: SignInProvider[];
   access: AccessService;
   rooms: Rooms;
   projects: Projects;

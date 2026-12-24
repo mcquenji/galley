@@ -53,8 +53,12 @@ export function ShareDialog({
               label="Add people"
               value={query}
               onChange={setQuery}
-              placeholder="Name or email"
-              hint="Finds people who have signed in to Galley before. Send others a link."
+              placeholder={s?.searchable === false ? "Email" : "Name or email"}
+              hint={
+                s?.searchable === false
+                  ? "Enter the whole address of someone who has signed in to Galley before. Send others a link."
+                  : "Finds people who have signed in to Galley before. Send others a link."
+              }
             />
             {q.length > 1 && (
               <ul className="mt-2">

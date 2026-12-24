@@ -8,8 +8,8 @@ import { createAuthMiddleware } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
 import { type Db, schema } from "../db/index.js";
 import { type AccessService, DENY_MESSAGES, ZITADEL_PROVIDER_ID } from "./access.js";
+import type { Providers } from "./providers.js";
 import { ACCESS_TOKEN_TTL_S, mcpResource, OAUTH_SCOPES, REFRESH_TOKEN_TTL_S } from "./scopes.js";
-import { zitadelScopes } from "./zitadel.js";
 
 const isLocalCallback = (u: URL) =>
   u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
@@ -19,9 +19,7 @@ export interface AuthConfig {
   access: AccessService;
   baseURL: string;
   secret: string;
-  zitadelIssuer: string;
-  zitadelClientId: string;
-  zitadelProjectId: string;
+  providers: Providers;
   /** Off only in tests, which register many clients quickly. */
   rateLimit?: boolean;
   /** Fetches client metadata documents (CIMD). Tests swap in a fake. */
@@ -33,9 +31,7 @@ export function createAuth({
   access,
   baseURL,
   secret,
-  zitadelIssuer,
-  zitadelClientId,
-  zitadelProjectId,
+  providers,
   rateLimit = true,
   fetchClientMetadata = fetchClientMetadataResource,
 }: AuthConfig) {
@@ -45,12 +41,23 @@ export function createAuth({
     basePath: "/api/auth",
     secret,
     database: drizzleAdapter(db, { provider: "pg", schema, usePlural: false }),
-    // Zitadel is the only way in. No passwords for this app live here.
+    // People sign in elsewhere. No passwords for this app live here.
     emailAndPassword: { enabled: false },
+    socialProviders: providers.social,
+    user: {
+      // Turns people away before anything about them is stored. Zitadel's roles
+      // are only known once there is an account; the gate below checks them.
+      validateUserInfo: ({ user, source }) => {
+        if (source.oauth?.providerId === ZITADEL_PROVIDER_ID) return;
+        const decision = access.decideEmail(user.email, user.emailVerified === true);
+        if (!decision.ok)
+          return { error: decision.code, errorDescription: DENY_MESSAGES[decision.code] };
+      },
+    },
     databaseHooks: {
       session: {
         create: {
-          // The role gate. Runs after the account row has the fresh ID token.
+          // The gate. Runs after the account row has the fresh ID token.
           before: async (s) => {
             const decision = await access.onSignIn(s.userId);
             if (!decision.ok) {
@@ -85,6 +92,12 @@ export function createAuth({
     account: {
       // Each sign-in stores Zitadel's latest tokens, so the gate sees current roles.
       updateAccountOnSignIn: true,
+      accountLinking: {
+        // The same address at another provider is the same person, if both verified it.
+        enabled: true,
+        trustedProviders: [],
+        requireLocalEmailVerified: true,
+      },
     },
     advanced: {
       database: { generateId: "uuid" },
@@ -126,23 +139,7 @@ export function createAuth({
         fetchClientMetadataResource: fetchClientMetadata,
         metadataProfile: "mcp-2026-07-28",
       }),
-      genericOAuth({
-        config: [
-          {
-            providerId: ZITADEL_PROVIDER_ID,
-            name: "Zitadel",
-            discoveryUrl: new URL("/.well-known/openid-configuration", zitadelIssuer).toString(),
-            requireIdTokenVerification: true,
-            clientId: zitadelClientId,
-            // Zitadel "PKCE" apps are public clients: no secret, PKCE proves possession.
-            tokenEndpointAuth: { method: "none" },
-            pkce: true,
-            scopes: zitadelScopes(zitadelProjectId),
-            overrideUserInfo: true,
-            postLogoutRedirectURI: `${baseURL.replace(/\/$/, "")}/`,
-          },
-        ],
-      }),
+      genericOAuth({ config: providers.generic }),
     ],
   });
 }

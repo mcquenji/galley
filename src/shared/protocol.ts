@@ -9,6 +9,12 @@ export interface Me {
   image: string | null;
 }
 
+/** A button on the sign-in page. */
+export interface SignInProvider {
+  id: string;
+  name: string;
+}
+
 /** What a person has chosen for themselves, on every device. */
 export interface Settings {
   /** Tidy up the source on Ctrl+S and when leaving a file. */

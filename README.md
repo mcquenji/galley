@@ -16,7 +16,7 @@ A self-hosted editor for [Typst](https://typst.app) documents: write together, s
 - A version is kept whenever nobody has typed for five minutes. Compare, name and restore them.
 - Exports (PDF, PNG, SVG) are named after the document's title.
 - Light and dark, on phones too.
-- Sign-in through Zitadel. MCP at `/mcp` with OAuth 2.1.
+- Sign-in with Google, Microsoft, GitHub, GitLab, Discord, Zitadel or any OpenID Connect server, several at once if you like. MCP at `/mcp` with OAuth 2.1.
 
 ## Run it locally
 
@@ -31,7 +31,7 @@ docker run -d --name galley-dev-db -p 127.0.0.1:5437:5432 \
 pnpm dev                   # http://localhost:5173
 ```
 
-`pnpm dev:session "Alex Doe" alex@example.com` prints a session cookie, to use the app without Zitadel.
+`pnpm dev:session "Alex Doe" alex@example.com` prints a session cookie, to use the app without setting up a way to sign in.
 
 `pnpm typecheck`, `pnpm lint` and `pnpm test` check it. The tests need a second database, `galley_test`, on the same server (or `TEST_DATABASE_URL`).
 
@@ -44,16 +44,34 @@ The `Dockerfile` builds one image that serves everything on port 3000. It needs 
 | `DATABASE_URL` | Postgres. Holds everything, uploads and versions included. Back this up. |
 | `BETTER_AUTH_URL` | The public address, e.g. `https://galley.example.com` |
 | `BETTER_AUTH_SECRET` | 32 or more random characters |
-| `ZITADEL_ISSUER` | Address of Zitadel |
-| `ZITADEL_CLIENT_ID` | An OIDC web app with PKCE and no secret, with refresh tokens and roles in the ID token. Redirect address: `<BETTER_AUTH_URL>/api/auth/callback/zitadel` |
-| `ZITADEL_PROJECT_ID` | The project with the roles below. It has to assert roles on authentication. |
-| `ACCESS_ROLES` | Who may sign in. Default `student,admin` |
 | `VERSION_IDLE_MINUTES` | Minutes without edits until a version is kept. Default `5` |
 | `TINYMIST_MAX_MB` | A language server above this is restarted. Default `3072` |
+
+Put a reverse proxy with HTTPS in front that sets `X-Forwarded-For` itself. Galley limits requests per address and takes the address from that header, so it must not be reachable directly.
 
 `/data` holds downloaded Typst packages and working copies. It can be lost without harm.
 
 `/healthz` answers while the process runs, `/readyz` only with a database.
+
+### Signing in
+
+Set up at least one provider. With several, the sign-in page shows a button for each. Every provider needs the redirect address `<BETTER_AUTH_URL>/api/auth/callback/<id>`.
+
+| Provider | id | Variables |
+| --- | --- | --- |
+| Google | `google` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| Microsoft | `microsoft` | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, and `MICROSOFT_TENANT_ID` to allow only your organisation |
+| GitHub | `github` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
+| GitLab | `gitlab` | `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET`, and `GITLAB_ISSUER` for your own server. Scope: `read_user` |
+| Discord | `discord` | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` |
+| Any OpenID Connect server, such as Keycloak or Authentik | `oidc` | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_NAME` for the button, and `OIDC_CLIENT_SECRET`. Without a secret, it is a public client with PKCE. `OIDC_CLIENT_AUTH=client_secret_post` if the server does not take the secret as Basic authentication |
+| Zitadel, with roles | `zitadel` | `ZITADEL_ISSUER`, `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, see below |
+
+**Everyone with an account at the provider can use Galley, unless you set `ACCESS_EMAILS`.** It takes addresses and domains: `ACCESS_EMAILS=alex@example.com,@example.org`. Taking someone off the list ends their access after a restart. Without the list, people can only be found by their whole address when sharing, but templates offered to everyone really are offered to everyone.
+
+The provider has to confirm that the address belongs to the person. OpenID Connect servers do so with the claim `email_verified`. Microsoft does for personal accounts and your own tenant; other organisations need the optional claim `xms_edov`. Someone who signs in with the same confirmed address at two providers gets the same account.
+
+Zitadel goes by roles instead of the list. Its app is an OIDC web app with PKCE and no secret, with refresh tokens and roles in the ID token, in a project that asserts roles on authentication. `ACCESS_ROLES` says which roles may sign in, by default `student,admin`. Galley asks again every ten minutes, so a role that is taken away ends the access.
 
 ## How it works
 

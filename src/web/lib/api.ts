@@ -5,6 +5,7 @@ import type {
   Person,
   ProjectSummary,
   Settings,
+  SignInProvider,
   VersionDetail,
   VersionInfo,
 } from "../../shared/protocol";
@@ -73,6 +74,11 @@ export const meQuery = queryOptions({
   },
   staleTime: 5 * 60_000,
 });
+export const providersQuery = queryOptions({
+  queryKey: ["sign-in-providers"],
+  queryFn: () => api.get<SignInProvider[]>("/sign-in-providers"),
+  staleTime: Number.POSITIVE_INFINITY,
+});
 export const settingsQuery = queryOptions({
   queryKey: ["settings"],
   queryFn: () => api.get<Settings>("/settings"),
@@ -92,6 +98,8 @@ export interface Sharing {
   owner: Person;
   members: (Person & { role: "editor" | "viewer" })[];
   links: { role: "editor" | "viewer"; token: string }[];
+  /** Whether people can be found by a part of their name. */
+  searchable: boolean;
 }
 export const sharingQuery = (id: string) =>
   queryOptions({

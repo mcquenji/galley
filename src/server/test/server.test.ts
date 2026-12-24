@@ -12,7 +12,8 @@ import {
 } from "../../shared/diagrams.js";
 import { filesMap, fileText, listFiles, mainFile, singleDiff } from "../../shared/doc.js";
 import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
-import { project, session } from "../db/schema/index.js";
+import { project, session, user } from "../db/schema/index.js";
+import { Projects } from "../projects/service.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
 
 let s: TestServer;
@@ -102,6 +103,85 @@ describe("access", () => {
     await ada.json("PUT", `/projects/${id}/members/${bob.id}`, { role: null });
     await until(() => viewer.ws.readyState === WebSocket.CLOSED, "viewer to be closed");
     editor.ws.close();
+  });
+});
+
+describe("signing in", () => {
+  const person = (name: string, email: string, more: object = {}) => ({
+    sub: name,
+    name,
+    email,
+    email_verified: true,
+    ...more,
+  });
+  const ROLES = "urn:zitadel:iam:org:project:roles";
+  const emails = async () =>
+    (await s.db.select({ email: user.email }).from(user)).map((u) => u.email);
+
+  test("the page learns what to offer without a session", async () => {
+    const res = await fetch(`${s.base}/api/sign-in-providers`);
+    expect(await res.json()).toEqual([
+      { id: "zitadel", name: "Zitadel" },
+      { id: "oidc", name: "single sign-on" },
+    ]);
+  });
+  test("the allowlist takes domains and addresses, and nobody else leaves a trace", async () => {
+    expect((await s.signIn("oidc", person("Cleo", "cleo@example.org"))).me?.name).toBe("Cleo");
+    expect((await s.signIn("oidc", person("Gus", "Guest@example.com"))).me?.name).toBe("Gus");
+    for (const email of [
+      "eve@example.com",
+      "eve@sub.example.org",
+      "eve@example.org.evil.example",
+    ]) {
+      const r = await s.signIn("oidc", person(email, email));
+      expect(r).toMatchObject({ error: "email_not_allowed", me: null });
+      expect(await emails()).not.toContain(email);
+    }
+  });
+  test("an address has to be verified", async () => {
+    const r = await s.signIn("oidc", person("Fay", "fay@example.org", { email_verified: false }));
+    expect(r).toMatchObject({ error: "email_not_verified", me: null });
+    expect(await emails()).not.toContain("fay@example.org");
+  });
+  test("Zitadel goes by roles, not by the allowlist", async () => {
+    const ok = await s.signIn(
+      "zitadel",
+      person("Zoe", "zoe@elsewhere.example", { [ROLES]: { student: {} } }),
+    );
+    expect(ok.me?.name).toBe("Zoe");
+    const no = await s.signIn("zitadel", person("Zed", "zed@example.org", { [ROLES]: { x: {} } }));
+    expect(no).toMatchObject({ error: "missing_role", me: null });
+  });
+  test("the same verified address is the same person, and either way in is enough", async () => {
+    const roles = { [ROLES]: { student: {} } };
+    const first = await s.signIn("zitadel", person("Lin", "lin@example.org", roles));
+    const second = await s.signIn("oidc", person("Lin2", "lin@example.org"));
+    expect(second.me?.id).toBe(first.me?.id);
+    // The role goes, the address stays on the list.
+    const third = await s.signIn("zitadel", person("Lin", "lin@example.org"));
+    expect(third.me?.id).toBe(first.me?.id);
+    expect(await second.status()).toBe(200);
+  });
+  test("an account with an unverified address is not taken over", async () => {
+    await s.db.insert(user).values({ name: "Max", email: "max@example.org", emailVerified: false });
+    const r = await s.signIn("oidc", person("Max", "max@example.org"));
+    expect(r).toMatchObject({ error: "account_not_linked", me: null });
+  });
+  test("leaving the allowlist ends the access on the next request", async () => {
+    const r = await s.signIn("oidc", person("Ivy", "ivy@example.org"));
+    expect(await r.status()).toBe(200);
+    const { emails } = s.deps.access.policy;
+    const all = emails.splice(0, emails.length, "guest@example.com");
+    expect(await r.status()).toBe(403);
+    emails.splice(0, emails.length, ...all);
+    expect(await r.status()).toBe(401);
+  });
+  test("people are found by name only if not everyone can sign up", async () => {
+    const find = async (p: Projects, q: string) => (await p.people(ada.id, q)).map((x) => x.name);
+    expect(await find(s.deps.projects, "bo")).toContain("Bob");
+    const open = new Projects(s.db, s.deps.rooms, s.deps.starters, s.deps.universe, false);
+    for (const q of ["bo", "Bob", "bob@", "%"]) expect(await find(open, q)).toEqual([]);
+    expect(await find(open, " Bob@example.org ")).toEqual(["Bob"]);
   });
 });
 

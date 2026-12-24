@@ -75,6 +75,8 @@ export function createApp({ deps, publicDir, drawioDir, ready }: AppOptions) {
   });
 
   app.on(["GET", "POST"], "/api/auth/*", (c) => deps.auth.handler(c.req.raw));
+  // Before the API, which needs a session.
+  app.get("/api/sign-in-providers", (c) => c.json(deps.signInProviders));
   app.route("/api", createApi(deps));
   mountMcp(app, deps);
 
