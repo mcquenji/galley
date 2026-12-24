@@ -1,6 +1,7 @@
 import { typstParser } from "codemirror-lang-typst/lezer";
 import { useEffect, useState } from "react";
-import type { FileEntry } from "../../shared/doc";
+import { type FileEntry, languageOf } from "../../shared/doc";
+import { headingsOf } from "../../shared/latex";
 import type { Session } from "../lib/session";
 
 interface Entry {
@@ -21,21 +22,22 @@ export function Outline({
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const text = session.text(file.id);
+  const read = languageOf(file.path) === "latex" ? headingsOf : headings;
   useEffect(() => {
     if (!text) return setEntries([]);
     let timer: number | undefined;
-    const read = () => setEntries(headings(text.toString()));
+    const update = () => setEntries(read(text.toString()));
     const soon = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(read, 500);
+      timer = window.setTimeout(update, 500);
     };
-    read();
+    update();
     text.observe(soon);
     return () => {
       window.clearTimeout(timer);
       text.unobserve(soon);
     };
-  }, [text]);
+  }, [text, read]);
   if (!entries.length) return null;
   return (
     <section aria-label="Contents">

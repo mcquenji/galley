@@ -29,3 +29,14 @@ test("a function's call comes before its bare name, and is found by it", () => {
   ]);
   expect(items[0]).toMatchObject({ before: 3, after: 0, snippet: true });
 });
+
+test("in LaTeX the usual commands come first, without pictures of symbols", () => {
+  const items = ["textbackslash", "textbar", "textbf"].map((label, i) => ({
+    label,
+    sortText: `0${i}`,
+    documentation: { value: `![${label}](data:image/png;base64,AAAA)` },
+  }));
+  const found = toCompletions(items, "\\textb", 6, "latex");
+  expect(found.map((c) => c.label)).toEqual(["textbf", "textbackslash", "textbar"]);
+  expect(found[0]?.documentation).toBeUndefined();
+});

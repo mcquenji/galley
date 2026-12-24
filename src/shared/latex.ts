@@ -184,3 +184,33 @@ export function referencesIn(text: string): Reference[] {
   }
   return out;
 }
+
+/** Where the text begins and ends. A file without them is all text, as it is put into another. */
+export function bodyOf(text: string): { from: number; to: number } | null {
+  const active = activeSource(text);
+  const begin = /\\begin\s*\{document\}/.exec(active);
+  if (!begin)
+    return /\\document(?:class|style)\b/.test(active) ? null : { from: 0, to: text.length };
+  const from = begin.index + begin[0].length;
+  const end = active.indexOf("\\end{document}", from);
+  return { from, to: end < 0 ? text.length : end };
+}
+
+/** Where lines such as `\usepackage{…}` can be added to a main file. Null if it is not one. */
+export function preambleEnd(text: string): number | null {
+  const active = activeSource(text);
+  const start = /\\document(?:class|style)\b/.exec(active)?.index;
+  if (start === undefined) return null;
+  const body = /\\begin\s*\{document\}/.exec(active)?.index ?? active.length;
+  const head = active.slice(0, body);
+  let last = start;
+  for (const m of head.matchAll(/^[ \t]*\\(?:usepackage|RequirePackage|addbibresource)\b/gm))
+    last = m.index + m[0].length;
+  // Behind the arguments, which may take several lines.
+  for (let i = last, depth = 0; i < body; i++) {
+    if ("{[".includes(head[i] ?? "")) depth++;
+    else if ("}]".includes(head[i] ?? "")) depth--;
+    else if (head[i] === "\n" && depth <= 0 && i > last) return i;
+  }
+  return body;
+}
