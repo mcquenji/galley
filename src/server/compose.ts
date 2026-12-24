@@ -19,15 +19,17 @@ import { Universe } from "./projects/universe.js";
 import { Versions } from "./projects/versions.js";
 import { Rooms } from "./rooms/rooms.js";
 import { createTickets } from "./tickets.js";
-import { TypstCli } from "./typst/cli.js";
+import { Engines } from "./tools/engines.js";
+import { Runner } from "./tools/runner.js";
 
 /** Builds every service from the configuration. */
 export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
-  const typst = new TypstCli({
+  const runner = new Runner({
     toolsDir: path.resolve(env.TOOLS_DIR),
     dataDir: path.resolve(env.DATA_DIR),
   });
-  await typst.init();
+  await runner.init();
+  const engines = new Engines(runner);
 
   const providers = providersFrom(env);
   const access = new AccessService(
@@ -59,14 +61,14 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
     rateLimit: env.NODE_ENV !== "test",
   });
 
-  const rooms = new Rooms({ db, log, typst, tinymistMaxMb: env.TINYMIST_MAX_MB });
+  const rooms = new Rooms({ db, log, engines, tinymistMaxMb: env.TINYMIST_MAX_MB });
   access.onRevoked = (userId) => {
     void rooms.all().then((all) => {
       for (const r of all) r.disconnect((c) => c.userId === userId, "Your access ended.");
     });
   };
-  const starters = new Starters(path.resolve(env.STARTERS_DIR), typst);
-  const universe = new Universe(typst);
+  const starters = new Starters(path.resolve(env.STARTERS_DIR), engines);
+  const universe = new Universe(engines.typst);
   const projects = new Projects(db, rooms, starters, universe, !access.isOpen);
   const versions = new Versions(db, rooms, log, env.VERSION_IDLE_MINUTES * 60_000);
   return {
@@ -77,7 +79,7 @@ export async function compose(env: Env, db: Db, log: Logger): Promise<Deps> {
     rooms,
     projects,
     versions,
-    exports: new Exports(typst, versions),
+    exports: new Exports(engines, versions),
     starters,
     universe,
     tickets: createTickets(env.BETTER_AUTH_SECRET),

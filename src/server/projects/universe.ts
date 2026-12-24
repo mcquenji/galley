@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { UserError } from "../errors.js";
-import { type TypstCli, toolEnv } from "../typst/cli.js";
+import { toolEnv } from "../tools/runner.js";
+import type { TypstCli } from "../typst/cli.js";
 import { checkFiles } from "./content.js";
 import { readTree } from "./starters.js";
 

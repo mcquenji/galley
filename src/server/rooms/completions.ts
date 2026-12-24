@@ -1,5 +1,5 @@
 import type { CompletionItem } from "../../shared/protocol.js";
-import { type LspRange, positionToOffset } from "./tinymist.js";
+import { type LspRange, positionToOffset } from "./lsp.js";
 
 interface LspItem {
   label: string;

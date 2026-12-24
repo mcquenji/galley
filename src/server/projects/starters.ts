@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Starter } from "../../shared/protocol.js";
 import { UserError } from "../errors.js";
-import type { TypstCli } from "../typst/cli.js";
+import type { Engines } from "../tools/engines.js";
 import { type Content, checkFiles } from "./content.js";
 
 /** The templates that ship with Galley: folders with a `starter.json`. */
@@ -12,7 +12,7 @@ export class Starters {
 
   constructor(
     private readonly dir: string,
-    private readonly typst: TypstCli,
+    private readonly engines: Engines,
   ) {}
 
   async list(): Promise<Starter[]> {
@@ -46,7 +46,8 @@ export class Starters {
     const root = await this.folder(slug);
     let p = this.pictures.get(slug);
     if (!p) {
-      p = this.typst
+      p = this.engines
+        .of("main.typ")
         .compile("png", { root, main: "main.typ", hasFonts: false, pages: "1", ppi: 64 })
         .then((r) => r.files[0] ?? new Uint8Array());
       p.catch(() => this.pictures.delete(slug));

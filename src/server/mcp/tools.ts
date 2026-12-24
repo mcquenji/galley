@@ -9,7 +9,7 @@ import { UserError } from "../errors.js";
 import { type Content, checkFiles, MAX_TEXT, normalizeText } from "../projects/content.js";
 import { type Actor, folderPath } from "../projects/service.js";
 import { Edit, type Room } from "../rooms/room.js";
-import { CompileError } from "../typst/cli.js";
+import { CompileError } from "../tools/runner.js";
 
 export interface McpContext
   extends Pick<

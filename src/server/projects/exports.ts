@@ -5,7 +5,9 @@ import type { VersionDetail } from "../../shared/protocol.js";
 import { UserError } from "../errors.js";
 import type { Room } from "../rooms/room.js";
 import { type DiskFile, Workdir } from "../rooms/workdir.js";
-import { CompileError, type ExportFormat, fileNameFrom, type TypstCli } from "../typst/cli.js";
+import type { Engines } from "../tools/engines.js";
+import { CompileError, type ExportFormat } from "../tools/runner.js";
+import { fileNameFrom } from "../typst/cli.js";
 import { writeZip } from "./content.js";
 import type { Versions } from "./versions.js";
 
@@ -38,7 +40,7 @@ const TYPES = {
 /** Turns a project, or one of its versions, into a file named after the document's title. */
 export class Exports {
   constructor(
-    private readonly typst: TypstCli,
+    private readonly engines: Engines,
     private readonly versions: Versions,
   ) {}
 
@@ -56,22 +58,21 @@ export class Exports {
     if (o.pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(o.pages))
       throw new UserError(422, 'Write pages like "1-3,5".');
     return this.withTarget(room, version, async (target) => {
-      const opts = { ...target, ...(o.pages ? { pages: o.pages } : {}) };
       try {
-        const pdf = await this.typst.pdf(opts);
-        const name = fileNameFrom(pdf.title ?? room.name);
-        if (format === "pdf")
-          return { name: `${name}.pdf`, type: TYPES.pdf, data: pdf.pdf, warnings: pdf.warnings };
-        if ((pdf.pages ?? 0) > MAX_PICTURES)
-          throw new UserError(422, `Choose up to ${MAX_PICTURES} pages, such as "1-100".`);
-        const { files } = await this.typst.compile(format, { ...opts, ppi: o.ppi ?? 200 });
+        const { files, title, warnings } = await this.engines.of(target.main).render(format, {
+          ...target,
+          ...(o.pages ? { pages: o.pages } : {}),
+          ppi: o.ppi ?? 200,
+          maxPictures: MAX_PICTURES,
+        });
+        const name = fileNameFrom(title ?? room.name);
         const only = files.length === 1 ? files[0] : undefined;
         if (only)
           return {
             name: `${name}.${format}`,
             type: TYPES[format],
             data: only,
-            warnings: pdf.warnings,
+            warnings,
           };
         const width = String(files.length).length;
         return {
@@ -83,7 +84,7 @@ export class Exports {
             ),
             format === "svg",
           ),
-          warnings: pdf.warnings,
+          warnings,
         };
       } catch (e) {
         if (e instanceof CompileError) throw new UserError(422, e.message);
@@ -93,11 +94,11 @@ export class Exports {
   }
 
   /** For agents: errors as text, or what the document is. */
-  check(t: { root: string; main: string; hasFonts: boolean }) {
-    return this.typst.pdf(t);
+  check(t: Target) {
+    return this.engines.of(t.main).render("pdf", t);
   }
-  async pictures(t: { root: string; main: string; hasFonts: boolean }, pages: string) {
-    return (await this.typst.compile("png", { ...t, pages, ppi: 110 })).files;
+  async pictures(t: Target, pages: string) {
+    return (await this.engines.of(t.main).compile("png", { ...t, pages, ppi: 110 })).files;
   }
 
   /** Every file as it is, to keep or to continue elsewhere. */
@@ -110,8 +111,8 @@ export class Exports {
       else out[p] = (await room.loadBlob(f.hash)) ?? new Uint8Array();
     // A document that does not compile, or has no title, goes by the project's name.
     const title = main
-      ? await this.compiled(room, main, files, (t) => this.typst.pdf(t)).then(
-          (pdf) => pdf.title,
+      ? await this.compiled(room, main, files, (t) => this.check(t)).then(
+          (r) => r.title,
           () => null,
         )
       : null;
@@ -163,7 +164,7 @@ export class Exports {
     fn: (t: Target) => Promise<T>,
   ): Promise<T> {
     const dir = new Workdir(
-      path.resolve(this.typst.paths.dataDir, "tmp", `v-${randomUUID()}`),
+      path.resolve(this.engines.paths.dataDir, "tmp", `v-${randomUUID()}`),
       (hash) => room.loadBlob(hash),
     );
     try {
