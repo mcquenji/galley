@@ -498,6 +498,12 @@ describe.skipIf(!hasLatex)("latex documents", () => {
     const main = textOf(a.doc, "main.tex");
     main.text.insert(main.text.toString().indexOf("First"), "New ");
     await until(() => view.pdfs.length > 1, "the next PDF");
+    // Also a file that was missing before.
+    main.text.insert(main.text.toString().indexOf("New"), "\\InputIfFileExists{late}{}{} ");
+    await a.event("build", (e) => e.running);
+    await ada.json("POST", `/projects/${id}/files`, { path: "late.tex", text: "Late" });
+    const seen = view.pdfs.length;
+    await until(() => view.pdfs.length > seen, "the PDF with the new file");
     a.ws.close();
     await until(() => view.ws.readyState === WebSocket.CLOSED, "the preview to close");
   });
@@ -551,6 +557,73 @@ describe.skipIf(!hasLatex)("latex documents", () => {
     a.ws.close();
   });
 
+  test("show figures and diagrams that Typst draws, also in an exported archive", async () => {
+    const id = await create({
+      "main.tex": doc(
+        "\\includegraphics{fig/a.pdf}\\includegraphics{b.pdf}",
+        "\\usepackage{graphicx}",
+      ),
+      "fig/a.typ": "#nope",
+      "b.dot": "digraph { Eins -> Zwei }",
+    });
+    const a = await openEditor(s, ada.cookie, id);
+    const { items } = await a.event("diagnostics", (e) => e.items.length > 0);
+    const { id: fileId, text } = textOf(a.doc, "fig/a.typ");
+    expect(items).toMatchObject([{ fileId, message: "unknown variable: nope" }]);
+    text.delete(0, text.length);
+    text.insert(0, "Drawn");
+    await until(
+      () => a.events.findLast((e) => e.event === "diagnostics")?.items.length === 0,
+      "no errors",
+    );
+    a.ws.close();
+    const zip = await ada.api("GET", `/projects/${id}/export?format=zip`);
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    expect(Object.keys(files).sort()).toEqual([
+      "b.dot",
+      "b.pdf",
+      "fig/a.pdf",
+      "fig/a.typ",
+      "main.tex",
+    ]);
+    expect(strFromU8(files["fig/a.pdf"] ?? new Uint8Array(), true)).toMatch(/^%PDF/);
+  });
+
+  test("start from a template or a blank page, and follow when files move", async () => {
+    const { starters, latex } = await ada.json<Library>("GET", "/library");
+    expect(latex).toBe(true);
+    const ours = starters.filter((x) => x.slug.startsWith("latex-"));
+    expect(ours).toHaveLength(3);
+    const compiled = await Promise.all(
+      [
+        ...ours.map((x) => ({ from: "starter", slug: x.slug })),
+        { from: "blank", language: "latex" },
+      ].map(async (source) => {
+        const p = await ada.json<{ id: string }>("POST", "/projects", { name: "50% & #1", source });
+        return s.deps.rooms.use(p.id, async (room) => {
+          const { main, ...t } = await room.compileTarget();
+          const { errors, warnings } = await s.deps.exports.check({ ...t, main: main ?? "" });
+          return { main, errors, warnings };
+        });
+      }),
+    );
+    for (const c of compiled) expect(c).toEqual({ main: "main.tex", errors: "", warnings: "" });
+    expect((await ada.api("GET", "/starters/latex-slides")).headers.get("content-type")).toBe(
+      "image/png",
+    );
+
+    const id = await create({ "main.tex": doc("\\input{one}"), "one.tex": "Hi", "one.aux": "x" });
+    const { references } = await ada.json("POST", `/projects/${id}/move`, {
+      from: "one.tex",
+      to: "text/one.tex",
+    });
+    expect(references).toBe(1);
+    const zip = await ada.api("GET", `/projects/${id}/export?format=zip`);
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    expect(Object.keys(files).sort()).toEqual(["main.tex", "text/one.tex"]);
+    expect(strFromU8(files["main.tex"] ?? new Uint8Array())).toContain("\\input{text/one}");
+  });
+
   test("and Typst ones can take turns", async () => {
     const id = await create({ "main.tex": doc("Hi"), "other/x.typ": "= Hi\n" });
     const a = await openEditor(s, ada.cookie, id);
@@ -568,6 +641,8 @@ test.skipIf(hasLatex)("without LaTeX, its documents can be edited, but not shown
   const a = await openEditor(s, ada.cookie, id);
   expect((await a.event("hello")).latex).toBe(false);
   await a.event("preview", (e) => e.state === "unavailable");
+  const { starters, latex } = await ada.json<Library>("GET", "/library");
+  expect([latex, starters.some((x) => x.slug.startsWith("latex-"))]).toEqual([false, false]);
   const res = await ada.api("GET", `/projects/${id}/export?format=pdf`);
   expect(res.status).toBe(422);
   a.ws.close();
@@ -842,7 +917,9 @@ describe("agents", () => {
     await until(() => textOf(a.doc, "main.typ").text.toString().includes("Hallo Ada."), "the edit");
     await agent.call("write_file", { project: id, path: "a.typ", content: '#include "main.typ"' });
     const moved = { project: id, action: "move", path: "main.typ", to: "text/haupt.typ" };
-    expect((await agent.call("manage_file", moved)).text).toContain("Changed 1 path in .typ files");
+    expect((await agent.call("manage_file", moved)).text).toContain(
+      "Changed 1 path in the documents",
+    );
     await agent.call("manage_file", { ...moved, path: "text/haupt.typ", to: "main.typ" });
     expect((await agent.call("list_versions", { project: id })).text).toContain(
       "Before changes by Test Agent (for Ada)",

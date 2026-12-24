@@ -24,6 +24,12 @@ export interface McpContext
 export const DOWNLOAD_TICKET_MS = 15 * 60_000;
 export const UPLOAD_TICKET_MS = 15 * 60_000;
 
+/** Only for servers that compile it. */
+const LATEX = `
+LaTeX documents work the same way: the main file of such a project ends in .tex. They are compiled with latexmk, by pdfLaTeX unless the document loads fontspec (XeLaTeX) or its first line says "% !TEX program = lualatex". Shell escape is off, and paths start at the folder of the main file.
+LaTeX shows PDF, PNG and JPEG. For everything else, name a PDF next to the source and Galley makes it before compiling: \\includegraphics{figures/flow.pdf} shows figures/flow.typ, and the same goes for .mmd, .dot, .d2, .wavedrom, .drawio.svg and .svg. In such a .typ file, write only the figure, without page settings.
+Set the title of a LaTeX document with \\title, or pdftitle of hyperref.`;
+
 const INSTRUCTIONS = `Galley is a collaborative editor for Typst documents. A project has a file tree with one main .typ file, which is compiled to PDF.
 Typical work: list_projects, list_files, read_file, then edit_file (preferred for changes) or write_file, then compile to check for errors, and render_page to look at the result.
 People may be editing at the same time and see your changes live. Make small, targeted edits, read a file again before editing if some time has passed, and do not overwrite whole files that others work on.
@@ -63,7 +69,7 @@ export function buildMcpServer(ctx: McpContext) {
       version: "1.0.0",
       icons: [{ src: icon, mimeType: "image/png", sizes: ["192x192"] }],
     },
-    { instructions: INSTRUCTIONS },
+    { instructions: ctx.starters.hasLatex ? INSTRUCTIONS + LATEX : INSTRUCTIONS },
   );
   const { projects, rooms, versions } = ctx;
   const me = ctx.actor.userId;
@@ -134,8 +140,7 @@ export function buildMcpServer(ctx: McpContext) {
     "list_projects",
     {
       title: "List projects",
-      description:
-        "The user's own and shared Typst projects, last edited first, with their folders.",
+      description: "The user's own and shared projects, last edited first, with their folders.",
       scope: "projects:read",
       input: z.object({
         query: z
@@ -395,7 +400,9 @@ export function buildMcpServer(ctx: McpContext) {
         files: z
           .record(z.string(), z.string().max(MAX_TEXT))
           .optional()
-          .describe("Text files by path. The one to compile should be main.typ."),
+          .describe(
+            "Text files by path. The one to compile should be main.typ, or main.tex for LaTeX.",
+          ),
         folder: libraryFolder.optional(),
       }),
     },
@@ -569,7 +576,7 @@ export function buildMcpServer(ctx: McpContext) {
     {
       title: "Move, delete or set main",
       description:
-        "Moves or renames a file or folder and updates the paths to it in .typ files, deletes it with everything in it, creates an empty folder, or chooses the main file.",
+        "Moves or renames a file or folder and updates the paths to it in the documents, deletes it with everything in it, creates an empty folder, or chooses the main file.",
       scope: "projects:write",
       destructive: true,
       input: z.object({
@@ -585,7 +592,7 @@ export function buildMcpServer(ctx: McpContext) {
           if (!to) return fail("Say where to move it with `to`.");
           const n = projects.move(room, ctx.actor, p, to);
           return text(
-            `Moved ${p} to ${to}. Changed ${n} ${n === 1 ? "path" : "paths"} in .typ files to match.`,
+            `Moved ${p} to ${to}. Changed ${n} ${n === 1 ? "path" : "paths"} in the documents to match.`,
           );
         }
         if (action === "delete") {

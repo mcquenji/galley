@@ -88,7 +88,7 @@ test("every kind of file is used in its own way", () => {
   const code = (path: string, text?: string, loaded = none) =>
     latexUsageOf({ path, text }, loaded).code;
   expect(code("a/b.drawio.svg")).toContain("{a/b.drawio.pdf}");
-  expect(code("fig.typ", "#x")).toContain("{fig.pdf}");
+  expect(code("fig.typ", "#x")).toBe("\\includegraphics{fig.pdf}");
   expect(code("flow.mmd", "")).toContain("{flow.pdf}");
   expect(code("logo.svg")).toContain("{logo.pdf}");
   expect(code("parts/one.tex", "")).toBe("\\input{parts/one}");

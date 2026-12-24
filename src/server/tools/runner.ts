@@ -61,6 +61,8 @@ export interface Rendered extends Compiled {
   pages: number | null;
   /** What went wrong, although there is a result. */
   errors: string;
+  /** Pictures that had to be drawn for it, by their path in the project. */
+  figures?: Map<string, Uint8Array>;
 }
 
 /** Turns the main file of a project into pages. */

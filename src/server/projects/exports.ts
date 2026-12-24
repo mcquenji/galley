@@ -113,12 +113,12 @@ export class Exports {
       else if (f.kind === "text") out[p] = new TextEncoder().encode(f.text);
       else out[p] = (await room.loadBlob(f.hash)) ?? new Uint8Array();
     // A document that does not compile, or has no title, goes by the project's name.
-    const title = main
-      ? await this.compiled(room, main, files, (t) => this.check(t)).then(
-          (r) => r.title,
-          () => null,
-        )
+    const made = main
+      ? await this.compiled(room, main, files, (t) => this.check(t)).catch(() => null)
       : null;
+    const title = made?.title;
+    // Without these, a LaTeX document would only compile here.
+    for (const [p, data] of made?.figures ?? []) out[p] = data;
     return {
       name: `${fileNameFrom(title ?? room.name)}.zip`,
       type: TYPES.zip,

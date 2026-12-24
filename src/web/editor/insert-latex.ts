@@ -50,7 +50,8 @@ export function latexUsageOf({ path, text }: Asset, loaded: ReadonlySet<string>)
   const ending = extension(path);
   if (isImagePath(path) || ending === "pdf" || becomesPdf(path))
     return {
-      code: `\\includegraphics[width=\\linewidth]{${graphicOf(path)}}`,
+      // Figures in Typst have a size, with letters as large as they should be.
+      code: `\\includegraphics${ending === "typ" ? "" : "[width=\\linewidth]"}{${graphicOf(path)}}`,
       packages: ["graphicx"],
     };
   if (ending === "tex") return { code: `\\input{${withoutEnding(path)}}` };

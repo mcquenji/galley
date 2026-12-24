@@ -5,6 +5,7 @@ import { titleOf } from "../../shared/latex.js";
 import type { Logger } from "../logger.js";
 import { CompileError } from "../tools/runner.js";
 import type { LatexCli } from "./cli.js";
+import type { FigureFolder } from "./figures.js";
 import type { Problem } from "./log.js";
 import { placeOf, sourceAt } from "./synctex.js";
 
@@ -46,7 +47,11 @@ export class LivePreview {
   private outdated = false;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly o: LiveOptions) {}
+  private readonly figures: FigureFolder;
+
+  constructor(private readonly o: LiveOptions) {
+    this.figures = o.latex.figures(`${o.out}-figures`);
+  }
 
   /** Compiles now, or right after the run that is under way. */
   request(target: Target) {
@@ -88,8 +93,11 @@ export class LivePreview {
       await rm(out, { recursive: true, force: true });
     this.current = target;
     await mkdir(out, { recursive: true });
-    const { pdf, problems } = await latex.runner.slot(() => latex.build({ ...target, root, out }));
-    if (this.stopped) return void (await rm(out, { recursive: true, force: true }));
+    const figures = await this.figures.prepare({ ...target, root });
+    const { pdf, problems } = await latex.runner.slot(() =>
+      latex.build({ ...target, root, out, figures }),
+    );
+    if (this.stopped) return this.clean();
     if (!pdf) {
       // Half-written auxiliary files would break the next run, too.
       await rm(out, { recursive: true, force: true });
@@ -174,6 +182,11 @@ export class LivePreview {
     clearTimeout(this.timer);
     for (const ws of this.viewers.keys()) ws.close(1012, "restarting");
     this.viewers.clear();
-    await rm(this.o.out, { recursive: true, force: true });
+    await this.clean();
+  }
+
+  private async clean() {
+    for (const dir of [this.o.out, `${this.o.out}-figures`])
+      await rm(dir, { recursive: true, force: true });
   }
 }
