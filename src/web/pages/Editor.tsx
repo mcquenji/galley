@@ -60,6 +60,8 @@ import {
   isDiagramPath,
   isFontPath,
   isImagePath,
+  type Language,
+  languageOf,
   resolvePath,
 } from "../../shared/doc";
 import type { Diagnostic } from "../../shared/protocol";
@@ -685,6 +687,7 @@ function Editor({ session }: { session: Session }) {
       {problems && (
         <Problems
           items={diagnostics}
+          language={main ? languageOf(main.path) : null}
           onOpen={(d) => d.fileId && open(d.fileId, (v) => offsetAt(v.state.doc, d.from))}
           onClose={() => setProblems(false)}
         />
@@ -963,10 +966,12 @@ function Status({
 
 function Problems({
   items,
+  language,
   onOpen,
   onClose,
 }: {
   items: Diagnostic[];
+  language: Language | null;
   onOpen: (d: Diagnostic) => void;
   onClose: () => void;
 }) {
@@ -983,7 +988,9 @@ function Problems({
       </div>
       <ul className="overflow-y-auto pb-2">
         {items.length === 0 && (
-          <li className="px-3.5 pb-1 text-sm text-muted">Typst found nothing to complain about.</li>
+          <li className="px-3.5 pb-1 text-sm text-muted">
+            {language === "latex" ? "LaTeX" : "Typst"} found nothing to complain about.
+          </li>
         )}
         {items.map((d, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the list is replaced as a whole

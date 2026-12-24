@@ -24,6 +24,7 @@ const app = createApp({
   deps,
   publicDir: path.resolve(env.PUBLIC_DIR),
   drawioDir: path.resolve(env.TOOLS_DIR, "drawio"),
+  pdfjsDir: path.resolve(env.TOOLS_DIR, "pdfjs"),
   ready: async () => {
     if (stopping) return false;
     return pool.query("select 1").then(

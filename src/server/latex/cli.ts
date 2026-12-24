@@ -190,7 +190,9 @@ export class LatexCli implements Engine {
       ...readBibliographyLog(utf8(await read(`${stem}.blg`)), bibs, o.main),
       ...readLog(log, { main: o.main, relative }),
     ].map((p) => ({ ...p, message: p.message.replaceAll(`${o.root}/`, "") }));
-    const pdf = existsSync(`${stem}.pdf`) ? `${stem}.pdf` : null;
+    // The PDF of an earlier run stays if this one has failed.
+    const pdf =
+      /^Output written on /m.test(log) && existsSync(`${stem}.pdf`) ? `${stem}.pdf` : null;
     if (!pdf && !problems.some((p) => p.severity === "error")) {
       // TeX gives up at once when it finds a file, but may not open it.
       const denied = /^(?:[\w-]+: )?(\/.+): Permission denied$/m.exec(`${stdout}\n${stderr}`)?.[1];
@@ -287,6 +289,19 @@ export class LatexCli implements Engine {
     }
   }
 
+  /** Tidies up a source. Null if there is no tool for it, or it can't make sense of the text. */
+  async format(source: string) {
+    const tool = path.resolve(this.runner.paths.toolsDir, "tex-fmt");
+    if (!existsSync(tool)) return null;
+    const r = await this.sandboxed(tool, ["--stdin", "--nowrap", "--noconfig", "--quiet"], {
+      cwd: "/",
+      read: [tool],
+      stdin: source,
+      timeoutMs: 10_000,
+    });
+    return r.code === 0 && !r.stopped && r.stdout ? r.stdout : null;
+  }
+
   private async need(tool: string, args: string[], read: string, write: string) {
     const r = await this.sandboxed(tool, args, { cwd: write, read: [read], write });
     if (r.stopped) throw new CompileError(r.stopped);
@@ -314,7 +329,9 @@ export function sandbox(
         rule(statSync(d).isDirectory() ? READ : "read-file", d),
       ),
       ...rule("read-file,write-file", "/dev/null"),
-      ...(o.read ?? []).flatMap((d) => rule(READ, d)),
+      ...(o.read ?? []).flatMap((d) =>
+        rule(statSync(d).isDirectory() ? READ : "read-file,execute", d),
+      ),
       ...(o.write ? rule(WRITE, o.write) : []),
       tool,
       ...args,

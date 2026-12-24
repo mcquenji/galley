@@ -47,8 +47,8 @@ export interface ServerOptions {
 export interface ServerProgram {
   /** For the log. */
   name: string;
-  /** As in the language server protocol. */
-  languageId: string;
+  /** What a file is written in, by the names of the protocol. */
+  languageId: (file: string) => string;
   command: [tool: string, args: string[]];
   env: NodeJS.ProcessEnv;
   initializationOptions?: unknown;
@@ -280,7 +280,7 @@ export class LanguageServer {
         this.notify("textDocument/didOpen", {
           textDocument: {
             uri: this.uri(rel),
-            languageId: this.program.languageId,
+            languageId: this.program.languageId(rel),
             version: 1,
             text,
           },

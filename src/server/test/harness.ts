@@ -63,6 +63,7 @@ export async function startServer() {
     deps,
     publicDir: "/nonexistent",
     drawioDir: "/nonexistent",
+    pdfjsDir: ".tools/pdfjs",
     ready: async () => true,
   });
   const server = serve({ fetch: app.fetch, port }) as Server;

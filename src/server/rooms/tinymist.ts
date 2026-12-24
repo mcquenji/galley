@@ -9,7 +9,7 @@ export class Tinymist extends LanguageServer {
   constructor(o: ServerOptions & { hasFonts: boolean; paths: ToolPaths }) {
     super(o, {
       name: "tinymist",
-      languageId: "typst",
+      languageId: () => "typst",
       command: [path.resolve(o.paths.toolsDir, "tinymist"), ["lsp"]],
       env: toolEnv(o.paths),
       initializationOptions: {

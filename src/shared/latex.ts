@@ -79,6 +79,27 @@ export function titleOf(text: string): string | null {
   return (g && plainText(active.slice(g.from, g.to))) || null;
 }
 
+/** Text as LaTeX source that shows it. */
+export const escapeLatex = (text: string) =>
+  text.replace(/[\\{}$&#%_^~]/g, (c) =>
+    c === "\\" ? "\\textbackslash{}" : c === "^" || c === "~" ? `\\${c}{}` : `\\${c}`,
+  );
+
+/** What a new document starts as. Unlike in Typst, an empty file would be a mistake. */
+export const blankLatex = (title: string) => `\\documentclass[11pt,a4paper]{article}
+
+\\title{${escapeLatex(title)}}
+\\author{}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section{Introduction}
+
+\\end{document}
+`;
+
 const LEVELS = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph"];
 
 /** The headings of a file. The highest one it has is level 1. */

@@ -21,11 +21,11 @@ import { diagramSource } from "../../shared/diagrams";
 import {
   baseName,
   dirName,
-  extension,
   type FileEntry,
   isDiagramPath,
   isFontPath,
   isImagePath,
+  languageOf,
 } from "../../shared/doc";
 import { messageOf } from "../lib/api";
 import type { Peer } from "../lib/session";
@@ -48,7 +48,7 @@ export interface FileActions {
   open: (id: string) => void;
   create: (path: string, folder: boolean) => Promise<void>;
   diagram: (folder: string) => void;
-  /** Puts a file at the cursor. Null while no Typst file is open. */
+  /** Puts a file at the cursor. Null while no document is open. */
   insert: ((f: FileEntry) => void) | null;
   upload: (folder: string, files: File[]) => Promise<void>;
   move: (from: string, to: string) => Promise<void>;
@@ -100,7 +100,7 @@ const iconOf = (path: string) =>
     <FileImage />
   ) : isFontPath(path) ? (
     <Type />
-  ) : extension(path) === "typ" ? (
+  ) : languageOf(path) ? (
     <FileText />
   ) : (
     <FileCode2 />
@@ -192,7 +192,7 @@ export function FileTree({
           Insert at the cursor
         </Item>
       ) : null}
-      {n.file && extension(n.path) === "typ" && n.file.id !== main?.id && !readOnly ? (
+      {n.file && languageOf(n.path) && n.file.id !== main?.id && !readOnly ? (
         <Item icon={<Star />} onAction={() => void actions.setMain(n.path)}>
           Use as main file
         </Item>
@@ -288,7 +288,14 @@ export function FileTree({
       </div>
       <ul>{tree.map((n) => row(n, 0))}</ul>
       <ContextMenu menu={menu}>{(n) => (n ? options(n) : addMenu(""))}</ContextMenu>
-      {ask && <AskDialog ask={ask} actions={actions} onClose={() => setAsk(null)} />}
+      {ask && (
+        <AskDialog
+          ask={ask}
+          ending={main && languageOf(main.path) === "latex" ? "tex" : "typ"}
+          actions={actions}
+          onClose={() => setAsk(null)}
+        />
+      )}
     </section>
   );
 }
@@ -297,10 +304,13 @@ export const join = (folder: string, name: string) => (folder ? `${folder}/${nam
 
 function AskDialog({
   ask,
+  ending,
   actions,
   onClose,
 }: {
   ask: Ask;
+  /** Of new files that are given none. */
+  ending: string;
   actions: FileActions;
   onClose: () => void;
 }) {
@@ -341,11 +351,12 @@ function AskDialog({
       else run(() => actions.move(ask.node.path, name));
       return;
     }
-    const withEnding = ask.type === "file" && !baseName(name).includes(".") ? `${name}.typ` : name;
+    const withEnding =
+      ask.type === "file" && !baseName(name).includes(".") ? `${name}.${ending}` : name;
     run(() => actions.create(join(ask.folder, withEnding), ask.type === "folder"));
   };
   const labels = {
-    file: ["New file", "Create file", "Without an ending it becomes a .typ file."],
+    file: ["New file", "Create file", `Without an ending it becomes a .${ending} file.`],
     folder: ["New folder", "Create folder", undefined],
     rename: ["Rename or move", "Save", "Write folder/name to move it."],
   } as const;

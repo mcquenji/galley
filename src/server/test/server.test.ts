@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -11,12 +12,20 @@ import {
   importPlace,
 } from "../../shared/diagrams.js";
 import { filesMap, fileText, listFiles, mainFile, singleDiff } from "../../shared/doc.js";
-import type { CompletionItem, Library, VersionDetail, VersionInfo } from "../../shared/protocol.js";
+import type {
+  CompletionItem,
+  Library,
+  ServerEvent,
+  VersionDetail,
+  VersionInfo,
+} from "../../shared/protocol.js";
 import { project, session, user } from "../db/schema/index.js";
 import { hashOf } from "../projects/content.js";
 import { Projects } from "../projects/service.js";
 import { connectAgent, openEditor, startServer, type TestServer, until } from "./harness.js";
 
+// Compiling is covered next to its code. This is about the way to the editor.
+const hasLatex = Boolean(process.env.REQUIRE_LATEX) || existsSync("/usr/bin/latexmk");
 let s: TestServer;
 let ada: Awaited<ReturnType<TestServer["user"]>>;
 let bob: Awaited<ReturnType<TestServer["user"]>>;
@@ -440,6 +449,128 @@ describe("language server", () => {
     expect(result).toEqual({ base: "#let  a=1\n", text: "#let a = 1\n" });
     a.ws.close();
   });
+});
+
+describe.skipIf(!hasLatex)("latex documents", () => {
+  const doc = (body: string, head = "") =>
+    `\\documentclass{article}\n${head}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  /** What the preview of an editor gets: PDFs, and places to jump to. */
+  async function openPreview(id: string, connection: string) {
+    const page = await ada.api("GET", `/projects/${id}/preview?connection=${connection}`);
+    expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+    const setup = /id="setup">(.*?)<\/script>/.exec(await page.text())?.[1] ?? "";
+    const { base, socket } = JSON.parse(setup) as { base: string; socket: string };
+    const pdfs: Buffer[] = [];
+    const places: { page: number; y: number }[] = [];
+    const ws = new WebSocket(socket);
+    ws.on("message", (d: Buffer, binary) =>
+      binary ? pdfs.push(d) : places.push(JSON.parse(d.toString())),
+    );
+    await until(() => pdfs.length, "the first PDF");
+    return { ws, base, pdfs, places };
+  }
+
+  test("are shown while they are written, and lead back to the source", async () => {
+    const id = await create({
+      "main.tex": doc("First words here.\n\n\\newpage\n\\input{parts/two}"),
+      "parts/two.tex": "\\section{Second}\nNumbers and letters.\n",
+    });
+    const a = await openEditor(s, ada.cookie, id);
+    const hello = await a.event("hello");
+    expect(hello.latex).toBe(true);
+    await a.event("preview", (e) => e.state === "ready");
+    const view = await openPreview(id, hello.connection);
+    expect(view.pdfs[0]?.subarray(0, 5).toString()).toBe("%PDF-");
+    const viewer = await fetch(`${view.base}pdf.mjs`);
+    expect(viewer.headers.get("content-type")).toContain("javascript");
+    expect(viewer.headers.get("access-control-allow-origin")).toBe("*");
+
+    // From the source to the page, and back from there.
+    const two = textOf(a.doc, "parts/two.tex");
+    const at = two.text.toString().indexOf("letters");
+    await a.request("reveal", { fileId: two.id, pos: cursor(two.text, at) });
+    const place = await until(() => view.places[0], "a place on the page");
+    expect(place).toMatchObject({ page: 2, x: expect.any(Number), width: expect.any(Number) });
+    view.ws.send(JSON.stringify({ page: 2, x: 200, y: place.y + 5, word: "letters" }));
+    expect(await a.event("goto")).toMatchObject({ fileId: two.id, line: 1, character: 12 });
+
+    // A change arrives by itself.
+    const main = textOf(a.doc, "main.tex");
+    main.text.insert(main.text.toString().indexOf("First"), "New ");
+    await until(() => view.pdfs.length > 1, "the next PDF");
+    a.ws.close();
+    await until(() => view.ws.readyState === WebSocket.CLOSED, "the preview to close");
+  });
+
+  test("keep their pages while something is wrong, and say what", async () => {
+    const id = await create({ "main.tex": "\\documentclass{article}\n\\begin{document}\nHi" });
+    const a = await openEditor(s, ada.cookie, id);
+    const last = <E extends "diagnostics" | "preview" | "build">(name: E) =>
+      a.events.findLast((e): e is Extract<ServerEvent, { event: E }> => e.event === name);
+    const { items } = await a.event("diagnostics", (e) =>
+      e.items.some((d) => d.severity === "error"),
+    );
+    expect(items[0]?.path).toBe("main.tex");
+    await a.event("preview", (e) => e.state === "broken");
+    const { id: fileId, text } = textOf(a.doc, "main.tex");
+    text.insert(text.length, " there\n\\end{document}\n");
+    await a.event("preview", (e) => e.state === "ready");
+    await until(() => last("diagnostics")?.items.length === 0, "no problems");
+    text.insert(text.toString().indexOf("Hi"), "\\input{nope}\n");
+    await until(() => last("build")?.outdated === true, "outdated pages");
+    expect(last("preview")?.state).toBe("ready");
+    await until(() => last("diagnostics")?.items.length, "a problem");
+    expect(last("diagnostics")?.items).toMatchObject([
+      { fileId, severity: "error", from: { line: 2 }, message: expect.stringContaining("nope") },
+    ]);
+    a.ws.close();
+  });
+
+  test("have completions, definitions and a tidy source", async () => {
+    const id = await create({
+      "main.tex": doc(
+        "\\section{One}\\label{sec:one}\nSee \\ref{sec}.\n\\begin{itemize}\n\\item a\n\\end{itemize}",
+      ),
+    });
+    const a = await openEditor(s, ada.cookie, id);
+    const { id: fileId, text } = textOf(a.doc, "main.tex");
+    const at = text.toString().indexOf("{sec}") + 4;
+    const items = await until(async () => {
+      const { result } = await a.request("complete", { fileId, pos: cursor(text, at) });
+      return (result as CompletionItem[] | null)?.length ? (result as CompletionItem[]) : null;
+    }, "completions");
+    expect(items.find((c) => c.label === "sec:one")).toMatchObject({
+      insert: "sec:one",
+      before: 3,
+    });
+    text.insert(at, ":one");
+    const def = await a.request("definition", { fileId, pos: cursor(text, at + 2) });
+    expect(def.result).toMatchObject({ fileId, line: 3 });
+    const { result } = await a.request("format", { fileId });
+    expect((result as { text: string }).text).toContain("\n\\begin{itemize}\n  \\item a\n");
+    a.ws.close();
+  });
+
+  test("and Typst ones can take turns", async () => {
+    const id = await create({ "main.tex": doc("Hi"), "other/x.typ": "= Hi\n" });
+    const a = await openEditor(s, ada.cookie, id);
+    const ready = await a.event("preview", (e) => e.state === "ready");
+    await ada.json("POST", `/projects/${id}/main`, { path: "other/x.typ" });
+    const next = await a.event("preview", (e) => e.state === "ready" && e.key !== ready.key);
+    await ada.json("POST", `/projects/${id}/main`, { path: "main.tex" });
+    await a.event("preview", (e) => e.state === "ready" && ![ready.key, next.key].includes(e.key));
+    a.ws.close();
+  });
+});
+
+test.skipIf(hasLatex)("without LaTeX, its documents can be edited, but not shown", async () => {
+  const id = await create({ "main.tex": "\\documentclass{article}" });
+  const a = await openEditor(s, ada.cookie, id);
+  expect((await a.event("hello")).latex).toBe(false);
+  await a.event("preview", (e) => e.state === "unavailable");
+  const res = await ada.api("GET", `/projects/${id}/export?format=pdf`);
+  expect(res.status).toBe(422);
+  a.ws.close();
 });
 
 describe("exports", () => {

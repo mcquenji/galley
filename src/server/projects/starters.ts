@@ -15,6 +15,10 @@ export class Starters {
     private readonly engines: Engines,
   ) {}
 
+  get hasLatex() {
+    return this.engines.latex !== null;
+  }
+
   async list(): Promise<Starter[]> {
     if (!this.cache) {
       const out: (Starter & { order: number })[] = [];

@@ -39,6 +39,10 @@ export interface SessionState {
   main: FileEntry | null;
   diagnostics: Diagnostic[];
   preview: Extract<ServerEvent, { event: "preview" }>;
+  /** How the last run of LaTeX went, if this is a LaTeX document. */
+  build: { running: boolean; outdated: boolean };
+  /** Whether this server compiles LaTeX. */
+  latex: boolean;
   peers: Peer[];
   /** Set when access ended; the editor cannot continue. */
   closed: string | null;
@@ -84,6 +88,8 @@ export class Session {
     main: null,
     diagnostics: [],
     preview: { event: "preview", state: "starting", key: "" },
+    build: { running: false, outdated: false },
+    latex: false,
     peers: [],
     closed: null,
   };
@@ -294,10 +300,13 @@ export class Session {
 
   private onText(m: ServerEvent | { id: number; result?: unknown; error?: string }) {
     if ("event" in m) {
-      if (m.event === "hello") this.set({ role: m.role, connection: m.connection, name: m.name });
+      if (m.event === "hello")
+        this.set({ role: m.role, connection: m.connection, name: m.name, latex: m.latex });
       else if (m.event === "renamed") this.set({ name: m.name });
       else if (m.event === "diagnostics") this.set({ diagnostics: m.items });
       else if (m.event === "preview") this.set({ preview: m });
+      else if (m.event === "build")
+        this.set({ build: { running: m.running, outdated: m.outdated } });
       else if (m.event === "goto") this.onGoto(m);
       else if (m.event === "versions") this.onVersions();
       else if (m.event === "closed") this.set({ closed: m.reason, status: "offline" });

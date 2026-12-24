@@ -10,6 +10,7 @@ import { listConnections, revokeConnection } from "./auth/connections.js";
 import type { Db } from "./db/index.js";
 import { userSettings } from "./db/schema/index.js";
 import { UserError } from "./errors.js";
+import { viewerPage, viewerPolicy } from "./latex/viewer.js";
 import type { Logger } from "./logger.js";
 import { MAX_FILE, readZip } from "./projects/content.js";
 import { type Exports, FORMATS, type Format, inlineType } from "./projects/exports.js";
@@ -54,7 +55,7 @@ export async function authenticate(deps: Pick<Deps, "auth" | "access">, headers:
 }
 
 const Source = z.discriminatedUnion("from", [
-  z.object({ from: z.literal("blank") }),
+  z.object({ from: z.literal("blank"), language: z.enum(["typst", "latex"]).optional() }),
   z.object({ from: z.literal("starter"), slug: z.string().max(80) }),
   z.object({ from: z.literal("project"), id: z.uuid() }),
   z.object({ from: z.literal("universe"), name: z.string().max(100) }),
@@ -335,7 +336,8 @@ export function createApi(deps: Deps) {
 
   app.get("/projects/:id/preview", async (c) => {
     const connection = c.req.query("connection") ?? "";
-    const { page, socket } = await inRoom(c, "viewer", async (room) => {
+    const own = new URL(deps.baseURL).origin;
+    const { page, socket, isLatex } = await inRoom(c, "viewer", async (room) => {
       if (!room.preview || !room.connections.has(connection))
         throw new UserError(409, "The preview is not ready yet.");
       const ticket = deps.tickets.issue(
@@ -344,20 +346,27 @@ export function createApi(deps: Deps) {
         PREVIEW_TICKET_MS,
       );
       const socket = new URL(`/api/preview/${ticket}`, deps.baseURL).href.replace(/^http/, "ws");
-      return { page: await previewPage(room.preview.port, socket), socket: new URL(socket).origin };
+      const { port } = room.preview;
+      return {
+        page: port === null ? viewerPage(own, socket) : await previewPage(port, socket),
+        socket: new URL(socket).origin,
+        isLatex: port === null,
+      };
     });
     c.header(
       "Content-Security-Policy",
-      [
-        "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
-        "default-src 'none'",
-        "script-src 'unsafe-inline' 'wasm-unsafe-eval' data: blob:",
-        "style-src 'unsafe-inline'",
-        "img-src data: blob:",
-        "font-src data: blob:",
-        `connect-src ${socket} data: blob:`,
-        "frame-ancestors 'self'",
-      ].join("; "),
+      isLatex
+        ? viewerPolicy(own, socket)
+        : [
+            "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
+            "default-src 'none'",
+            "script-src 'unsafe-inline' 'wasm-unsafe-eval' data: blob:",
+            "style-src 'unsafe-inline'",
+            "img-src data: blob:",
+            "font-src data: blob:",
+            `connect-src ${socket} data: blob:`,
+            "frame-ancestors 'self'",
+          ].join("; "),
     );
     return c.html(page);
   });

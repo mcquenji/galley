@@ -6,12 +6,14 @@ import {
   extension,
   type FileEntry,
   isTextPath,
+  type Language,
   languageOf,
   listFiles,
   mainFile,
   metaMap,
   setText,
 } from "../../shared/doc.js";
+import { blankLatex } from "../../shared/latex.js";
 import type { Library, Person, ProjectSummary, Role } from "../../shared/protocol.js";
 import type { Db } from "../db/index.js";
 import {
@@ -50,7 +52,7 @@ export interface Actor {
 }
 
 export type Source =
-  | { from: "blank" }
+  | { from: "blank"; language?: Language | undefined }
   | { from: "starter"; slug: string }
   | { from: "project"; id: string }
   | { from: "universe"; name: string }
@@ -182,6 +184,7 @@ export class Projects {
       templates: all.filter((p) => p.isTemplate),
       folders,
       starters: await this.starters.list(),
+      latex: this.starters.hasLatex,
     };
   }
 
@@ -206,7 +209,12 @@ export class Projects {
     let files: Map<string, Content>;
     let main: string | null = null;
     let copyFrom: string | null = null;
-    if (o.source.from === "blank") files = new Map([["main.typ", { kind: "text", text: "" }]]);
+    if (o.source.from === "blank")
+      files = new Map<string, Content>([
+        o.source.language === "latex"
+          ? ["main.tex", { kind: "text", text: blankLatex(name) }]
+          : ["main.typ", { kind: "text", text: "" }],
+      ]);
     else if (o.source.from === "starter") files = await this.starters.files(o.source.slug);
     else if (o.source.from === "universe")
       ({ files, main } = await this.universe.files(o.source.name));
