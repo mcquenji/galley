@@ -114,3 +114,13 @@ test("a line in a file that TeX wrote is not a line of the document", () => {
     },
   ]);
 });
+
+test("a log that was made to be slow is not", () => {
+  const start = performance.now();
+  const deep = "(".repeat(300_000);
+  const warnings = "LaTeX Warning: Same\n\n".repeat(100_000);
+  const blank = `LaTeX Warning: ${" ".repeat(300_000)}x\n\n`;
+  const found = readLog(`${deep}\n${warnings}${blank}`, { main: "main.tex", relative: () => null });
+  expect(found.map((p) => p.message)).toEqual(["Same", "x"]);
+  expect(performance.now() - start).toBeLessThan(5_000);
+});

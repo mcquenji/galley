@@ -296,6 +296,18 @@ tex.print("done")`;
     expect(made.filter((e) => e.isSymbolicLink()).map((e) => e.name)).toEqual([]);
   });
 
+  test("a document can't change the dates of files", async () => {
+    const p = await project({ "main.tex": "" });
+    const files = [secret, path.join(p.root, "main.tex")];
+    const touch = files.map((f) => `lfs.touch("${f}", 1, 1)`).join(" ");
+    await writeFile(
+      path.join(p.root, "main.tex"),
+      `% !TEX program = lualatex\n${doc(`Hi \\directlua{${touch}}`)}`,
+    );
+    expect((await latex.render("pdf", p)).errors).toBe("");
+    for (const f of files) expect((await stat(f)).mtimeMs, f).toBeGreaterThan(1_000_000);
+  });
+
   test("a document can't reach the network", async () => {
     let asked = 0;
     const server = createServer((_, res) => {
