@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { callOf, diagramSource, importOf } from "../../shared/diagrams.js";
 import { baseName, dirName, extension, isDiagramPath, resolvePath } from "../../shared/doc.js";
@@ -12,8 +22,8 @@ import type { Problem } from "./log.js";
 
 /** The pictures that a document needs and that had to be drawn first. */
 export interface Drawn {
-  /** Where they are, in the same folders as in the project. Null if there are none. */
-  dir: string | null;
+  /** A copy of the project with them in it, for LaTeX to work in. Null if there are none. */
+  root: string | null;
   /** Their paths in the project. */
   files: string[];
   problems: Problem[];
@@ -22,7 +32,7 @@ export interface Drawn {
 }
 
 export const NO_FIGURES: Drawn = {
-  dir: null,
+  root: null,
   files: [],
   problems: [],
   isKnown: () => false,
@@ -59,13 +69,9 @@ export class FigureFolder {
     const read = (p: string) => readFile(path.join(o.root, p), "utf8").catch(() => "");
     const mainText = await read(o.main);
     const folders = graphicFolders(o.main, mainText);
-    const isExplicit = (written: string) => /^\.\.?\//.test(written);
-    const hasExplicit = referencesIn(mainText).some(
-      (r) => r.command === "graphicspath" && isExplicit(r.path),
-    );
 
-    /** By where the PDF has to be. */
-    const wanted = new Map<string, { source: string; explicit: boolean }>();
+    /** What each PDF is made from. */
+    const wanted = new Map<string, string>();
     const problems: Problem[] = [];
     const missing = new Map<string, Set<string>>();
     let hasUnreadable = false;
@@ -91,11 +97,7 @@ export class FigureFolder {
             if (paths.has(target)) break;
             continue;
           }
-          const pdf = graphicOf(source);
-          // TeX looks for these at this very place, and nowhere else.
-          const explicit =
-            hasExplicit || isExplicit(ref.path) || Boolean(wanted.get(pdf)?.explicit);
-          wanted.set(pdf, { source, explicit });
+          wanted.set(graphicOf(source), source);
           missing.set(source, (missing.get(source) ?? new Set()).add(ref.path));
           break;
         }
@@ -104,7 +106,7 @@ export class FigureFolder {
 
     // What a Typst figure reads is not known, so it is drawn again if anything else changed.
     const around = createHash("sha256").update(String(o.hasFonts));
-    if ([...wanted.values()].some((w) => extension(w.source) === "typ"))
+    if ([...wanted.values()].some((s) => extension(s) === "typ"))
       for (const p of all.sort()) {
         if (SOURCES.includes(extension(p)) || wanted.has(p)) continue;
         const s = await stat(path.join(o.root, p)).catch(() => null);
@@ -113,15 +115,15 @@ export class FigureFolder {
     const surroundings = around.digest("hex");
 
     const cache = path.join(this.dir, "cache");
-    const tree = path.join(this.dir, "tree");
     await mkdir(cache, { recursive: true });
     const keys = new Set<string>();
     const failed = new Set<string>();
-    const files: string[] = [];
+    /** Where each PDF is. */
+    const drawn = new Map<string, string>();
     const queue = [...wanted];
     const work = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
-        const [pdf, { source, explicit }] = next;
+        const [pdf, source] = next;
         const key = createHash("sha256")
           .update(source)
           .update(extension(source) === "typ" ? surroundings : "")
@@ -142,29 +144,22 @@ export class FigureFolder {
         if (why) {
           failed.add(source);
           problems.push(...why);
-          await rm(path.join(tree, pdf), { force: true });
-          continue;
-        }
-        files.push(pdf);
-        await place(kept, path.join(tree, pdf));
-        if (explicit) await place(kept, path.join(o.root, pdf));
+        } else drawn.set(pdf, kept);
       }
     };
-    await Promise.all(Array.from({ length: PARALLEL }, work));
+    // Both have to be done before anyone removes the folder.
+    const results = await Promise.allSettled(Array.from({ length: PARALLEL }, work));
+    for (const r of results) if (r.status === "rejected") throw r.reason;
 
     for (const key of this.failures.keys()) if (!keys.has(key)) this.failures.delete(key);
     for (const f of await readdir(cache))
       if (!keys.has(f.replace(/\.pdf.*$/, ""))) await rm(path.join(cache, f), { force: true });
-    for (const e of await readdir(tree, { recursive: true, withFileTypes: true }).catch(() => []))
-      if (e.isFile()) {
-        const full = path.join(e.parentPath, e.name);
-        if (!wanted.has(path.relative(tree, full))) await rm(full, { force: true });
-      }
+    if (drawn.size) await this.copy(o.root, all, drawn);
 
     const names = [...failed].flatMap((s) => [...(missing.get(s) ?? [])]);
     return {
-      dir: files.length ? tree : null,
-      files: files.sort(),
+      root: drawn.size ? this.root : null,
+      files: [...drawn.keys()].sort(),
       problems,
       isKnown: (message) => {
         const file = /^(?:[\w.-]+: )?File [`'"](.+?)' not found/.exec(message)?.[1];
@@ -176,7 +171,32 @@ export class FigureFolder {
   }
 
   /** A drawn picture, by its path in the project. */
-  file = (pdf: string) => path.join(this.dir, "tree", pdf);
+  file = (pdf: string) => path.join(this.root, pdf);
+
+  private get root() {
+    return path.join(this.dir, "project");
+  }
+
+  /**
+   * The project with the drawn pictures in it. They can't be put into the
+   * project's own folder, where a PDF of the same name may be someone's file.
+   */
+  private async copy(from: string, all: string[], drawn: ReadonlyMap<string, string>) {
+    await rm(this.root, { recursive: true, force: true });
+    const files = new Map(all.map((p) => [p, path.join(from, p)]));
+    for (const [pdf, file] of drawn) files.set(pdf, file);
+    for (const dir of new Set([...files.keys()].map(dirName)))
+      await mkdir(path.join(this.root, dir), { recursive: true });
+    for (const [p, file] of files) {
+      const to = path.join(this.root, p);
+      await link(file, to)
+        .catch(() => copyFile(file, to))
+        .catch((e: NodeJS.ErrnoException) => {
+          // Removed from the project just now.
+          if (e.code !== "ENOENT") throw e;
+        });
+    }
+  }
 
   private async draw(source: string, o: Pick<CompileOptions, "root" | "hasFonts">) {
     const name = baseName(source);
@@ -196,16 +216,6 @@ export class FigureFolder {
       await rm(file, { force: true });
     }
   }
-}
-
-/** Replaced as a whole, as LaTeX may be reading it. */
-async function place(from: string, to: string) {
-  const [now, next] = await Promise.all([readFile(to).catch(() => null), readFile(from)]);
-  if (now?.equals(next)) return;
-  await mkdir(path.dirname(to), { recursive: true });
-  const part = path.join(path.dirname(to), `.galley-${randomUUID()}`);
-  await copyFile(from, part);
-  await rename(part, to);
 }
 
 /** Typst's messages, for the figure that is meant and not for the code that draws it. */

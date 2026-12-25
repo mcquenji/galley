@@ -117,8 +117,8 @@ export class Exports {
       ? await this.compiled(room, main, files, (t) => this.check(t)).catch(() => null)
       : null;
     const title = made?.title;
-    // Without these, a LaTeX document would only compile here.
-    for (const [p, data] of made?.figures ?? []) out[p] = data;
+    // Without these, a LaTeX document would only compile here. Files that people added stay.
+    for (const [p, data] of made?.figures ?? []) out[p] ??= data;
     return {
       name: `${fileNameFrom(title ?? room.name)}.zip`,
       type: TYPES.zip,

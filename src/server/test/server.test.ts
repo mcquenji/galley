@@ -565,6 +565,8 @@ describe.skipIf(!hasLatex)("latex documents", () => {
       ),
       "fig/a.typ": "#nope",
       "b.dot": "digraph { Eins -> Zwei }",
+      // Someone's own file, although the drawing is what LaTeX shows.
+      "b.pdf": "mine",
     });
     const a = await openEditor(s, ada.cookie, id);
     const { items } = await a.event("diagnostics", (e) => e.items.length > 0);
@@ -587,6 +589,7 @@ describe.skipIf(!hasLatex)("latex documents", () => {
       "main.tex",
     ]);
     expect(strFromU8(files["fig/a.pdf"] ?? new Uint8Array(), true)).toMatch(/^%PDF/);
+    expect(strFromU8(files["b.pdf"] ?? new Uint8Array())).toBe("mine");
   });
 
   test("start from a template or a blank page, and follow when files move", async () => {
@@ -620,7 +623,7 @@ describe.skipIf(!hasLatex)("latex documents", () => {
     expect(references).toBe(1);
     const zip = await ada.api("GET", `/projects/${id}/export?format=zip`);
     const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
-    expect(Object.keys(files).sort()).toEqual(["main.tex", "text/one.tex"]);
+    expect(Object.keys(files).sort()).toEqual(["main.tex", "one.aux", "text/one.tex"]);
     expect(strFromU8(files["main.tex"] ?? new Uint8Array())).toContain("\\input{text/one}");
   });
 

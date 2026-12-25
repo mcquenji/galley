@@ -1,8 +1,9 @@
 import { existsSync, statSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { programOf, titleOf } from "../../shared/latex.js";
 import type { Logger } from "../logger.js";
+import { offlineFile } from "../tools/offline.js";
 import {
   type Compiled,
   CompileError,
@@ -15,6 +16,7 @@ import {
   type Rendered,
   type Runner,
   TOO_LARGE,
+  type ToolPaths,
 } from "../tools/runner.js";
 import { checkPictures, type TypstCli } from "../typst/cli.js";
 import { type Drawn, FigureFolder, NO_FIGURES } from "./figures.js";
@@ -40,7 +42,8 @@ const SYSTEM = [
   "/dev/urandom",
 ];
 const READ = "read-file,read-dir,execute";
-const WRITE = `${READ},write-file,truncate,refer,make-reg,make-dir,make-sym,remove-file,remove-dir`;
+/** No links: the server reads the results without a sandbox, and would follow them. */
+const WRITE = `${READ},write-file,truncate,refer,make-reg,make-dir,remove-file,remove-dir`;
 
 /** What fonts there are, for LuaLaTeX. The image comes with one for the system's fonts. */
 const FONT_LIST = "luatex-cache/generic/names";
@@ -66,7 +69,8 @@ export interface Build {
  * Compiles LaTeX with latexmk. TeX is a programming language that can read and
  * write files, so everything runs in a sandbox of the kernel (Landlock) that
  * only lets it see the project. It can still find out whether a path exists, but
- * not what is in a file or folder.
+ * not what is in a file or folder. Biber can load files from the web, so there
+ * is no network either.
  */
 export class LatexCli implements Engine {
   private constructor(
@@ -84,7 +88,9 @@ export class LatexCli implements Engine {
     }
     const cli = new LatexCli(typst.runner, typst);
     if (await cli.isSafe()) return cli;
-    log.warn("LaTeX is off: this system cannot confine it (Landlock needs Linux 5.13 or later)");
+    log.warn(
+      "LaTeX is off: this system cannot confine it (it needs Landlock, so Linux 5.13 or later, and seccomp)",
+    );
     return null;
   }
 
@@ -94,6 +100,8 @@ export class LatexCli implements Engine {
     const at = (name: string) => path.join(dir, name);
     const cat = async (file: string) =>
       (await this.sandboxed("cat", [file], { cwd: at("in"), read: [at("in")] })).stdout;
+    // latexmk is written in Perl, so it is there.
+    const connect = ["-e", 'print socket(S, 2, 1, 0) ? "open" : "closed"'];
     try {
       for (const name of ["in", "outside"]) {
         await mkdir(at(name));
@@ -102,7 +110,8 @@ export class LatexCli implements Engine {
       return (
         (await cat(path.join(at("in"), "file"))) === "in" &&
         (await cat(path.join(at("outside"), "file"))) === "" &&
-        (await cat(`/proc/${process.pid}/environ`)) === ""
+        (await cat(`/proc/${process.pid}/environ`)) === "" &&
+        (await this.sandboxed("perl", connect, { cwd: at("in") })).stdout === "closed"
       );
     } catch {
       return false;
@@ -125,7 +134,7 @@ export class LatexCli implements Engine {
       timeoutMs?: number;
     },
   ): Promise<Executed> {
-    const [command, wrapped] = sandbox(tool, args, o);
+    const [command, wrapped] = sandbox(this.runner.paths, tool, args, o);
     return this.runner.exec(command, wrapped, {
       cwd: o.cwd,
       env: texEnv(o.write, o.env),
@@ -140,7 +149,8 @@ export class LatexCli implements Engine {
   figures = (dir: string) => new FigureFolder(this.typst, dir);
 
   /** One run of latexmk, which calls TeX as often as it takes. Needs a slot of the runner. */
-  async build({ figures = NO_FIGURES, ...o }: BuildOptions): Promise<Build> {
+  async build({ figures = NO_FIGURES, ...options }: BuildOptions): Promise<Build> {
+    const o = { ...options, root: figures.root ?? options.root };
     const file = path.basename(o.main);
     // latexmk hands the name to a shell.
     if (!/^[\p{L}\p{N}_][\p{L}\p{N}_ .,+()-]*$/u.test(file))
@@ -166,10 +176,10 @@ export class LatexCli implements Engine {
       await cp(SYSTEM_FONT_LIST, fontList, { recursive: true });
 
     // latexmk sees that a file has changed, but not that one it did not find is there now.
-    const names = [
-      ...all.filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)),
-      ...figures.files,
-    ].join("\n");
+    const names = all
+      .filter((e) => e.isFile())
+      .map((e) => path.join(e.parentPath, e.name))
+      .join("\n");
     const before = await readFile(path.join(o.out, ".names"), "utf8").catch(() => null);
     const isNew = before !== null && before !== names;
     if (before !== names) await writeFile(path.join(o.out, ".names"), names);
@@ -192,15 +202,11 @@ export class LatexCli implements Engine {
       ],
       {
         cwd,
-        read: [o.root, ...(figures.dir ? [figures.dir] : [])],
+        read: [o.root],
         write: o.out,
         env: {
           // LuaLaTeX only looks into subfolders with the slashes.
           OSFONTDIR: `${o.root}//:/usr/share/fonts//`,
-          // Before the project's own files: a PDF there may be an old export of the same figure.
-          ...(figures.dir
-            ? { TEXINPUTS: `${path.join(figures.dir, path.dirname(o.main))}:.:` }
-            : {}),
           ...(o.hasFonts ? { FONTCONFIG_FILE: path.join(o.out, ".fonts.conf") } : {}),
         },
       },
@@ -208,7 +214,7 @@ export class LatexCli implements Engine {
     if (stopped) throw new CompileError(stopped);
     if ((await folderSize(o.out)) > MAX_OUTPUT) throw new CompileError(TOO_LARGE);
 
-    const read = (f: string) => readFile(f, "latin1").catch(() => "");
+    const read = (f: string) => lastPart(f).catch(() => "");
     const relative = (f: string) => {
       const rel = path.relative(o.root, path.resolve(cwd, f));
       return rel.startsWith("..") || path.isAbsolute(rel) ? null : rel;
@@ -324,6 +330,7 @@ export class LatexCli implements Engine {
         return [await readFile(parts.length > 1 ? `${out}/all.pdf` : (parts[0] ?? pdf))];
       }
       const files: Buffer[] = [];
+      let size = 0;
       for (const [a, b] of list)
         for (let n = a; n <= b; n++) {
           // Drawn one by one, as an SVG only has room for one page.
@@ -336,6 +343,8 @@ export class LatexCli implements Engine {
             dir,
             out,
           );
+          size += (await stat(`${target}.${format}`)).size;
+          if (size > MAX_OUTPUT) throw new CompileError(TOO_LARGE);
           files.push(await readFile(`${target}.${format}`));
         }
       return files;
@@ -364,8 +373,24 @@ export class LatexCli implements Engine {
   }
 }
 
+const MAX_LOG = 16 * 1024 * 1024;
+
+/** The end of a log, which says how it went. A document can write as much into it as it likes. */
+async function lastPart(file: string) {
+  const f = await open(file);
+  try {
+    const { size } = await f.stat();
+    const length = Math.min(size, MAX_LOG);
+    const { buffer, bytesRead } = await f.read(Buffer.alloc(length), 0, length, size - length);
+    return buffer.toString("latin1", 0, bytesRead);
+  } finally {
+    await f.close();
+  }
+}
+
 /** The command that starts a program inside the sandbox. */
 export function sandbox(
+  paths: ToolPaths,
   tool: string,
   args: string[],
   o: { read?: string[]; write?: string },
@@ -378,6 +403,8 @@ export function sandbox(
     "setpriv",
     [
       "--no-new-privs",
+      "--seccomp-filter",
+      offlineFile(paths),
       "--landlock-access",
       "fs",
       ...SYSTEM.filter((d) => existsSync(d)).flatMap((d) =>
