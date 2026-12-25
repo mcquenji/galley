@@ -12,6 +12,8 @@ export interface Problem {
 const MAX_PROBLEMS = 200;
 /** Of brackets inside of brackets. */
 const MAX_DEPTH = 1_000;
+/** All that `.` does not match. A pattern would try for minutes to get past one of the others. */
+const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 /** Lines that stick out less than this are hard to see. In points. */
 const OVERFULL = 5;
 
@@ -36,7 +38,7 @@ export function readLog(
     seen.add(key);
     out.push(p);
   };
-  const lines = log.split(/\r?\n/);
+  const lines = log.split(LINE_BREAK);
   /** For each open bracket: the file being read, or the one that asked for it if it isn't ours. */
   const stack: { file: string; isOwn: boolean }[] = [];
   /** Brackets on top of the ones that are kept. A document can open as many as it likes. */
@@ -141,7 +143,7 @@ export function readBibliographyLog(log: string, bibs: string[], main: string): 
   const out: Problem[] = [];
   const byName = new Map(bibs.toReversed().map((b) => [path.basename(b), b]));
   const find = (name: string) => byName.get(path.basename(name).replace(/_\d+\.utf8$/, ""));
-  for (const line of log.split(/\r?\n/)) {
+  for (const line of log.split(LINE_BREAK)) {
     if (out.length >= MAX_PROBLEMS) break;
     const biber = /\bERROR - (.+)$/.exec(line)?.[1];
     if (biber) {
