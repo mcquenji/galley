@@ -68,7 +68,7 @@ A project is a LaTeX project when its main file ends in `.tex`.
 - Figures from the canvas, text diagrams and draw.io drawings work here as well. Galley draws each one to a PDF of the same name before LaTeX runs, so `\includegraphics{flow.pdf}` shows `flow.typ`. The ZIP export contains these PDFs.
 - Exports are PDF, PNG, SVG and ZIP. A ZIP from Overleaf can be imported.
 
-LaTeX documents can read and write files and load some from the web, so each run is confined: it sees only its project and has no network. This takes Landlock and seccomp, so Linux 5.13 or later and a container runtime that allows them, as Docker does. Where that does not work, Galley says so in its log and leaves LaTeX off. Documents can then still be opened and edited.
+LaTeX documents can read and write files and load some from the web, so each run is confined: it sees only its project and has no network. This takes Landlock and seccomp, so Linux 6.2 or later and a container runtime that allows them, as Docker does. Where that does not work, Galley says so in its log and leaves LaTeX off. Documents can then still be opened and edited.
 
 To develop with it, install TeX Live, `latexmk`, `biber` and `poppler-utils`, and get the rest with `LATEX=1 pnpm tools`. `setpriv` from util-linux must support Landlock and seccomp filters, which it does in Debian 13.
 

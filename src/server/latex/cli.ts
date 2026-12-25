@@ -89,7 +89,7 @@ export class LatexCli implements Engine {
     const cli = new LatexCli(typst.runner, typst);
     if (await cli.isSafe()) return cli;
     log.warn(
-      "LaTeX is off: this system cannot confine it (it needs Landlock, so Linux 5.13 or later, and seccomp)",
+      "LaTeX is off: this system cannot confine it (it needs Linux 6.2 or later with Landlock and seccomp)",
     );
     return null;
   }
