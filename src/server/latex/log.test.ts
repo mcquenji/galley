@@ -120,7 +120,12 @@ test("a log that was made to be slow is not", () => {
   const deep = "(".repeat(300_000);
   const warnings = "LaTeX Warning: Same\n\n".repeat(100_000);
   const blank = `LaTeX Warning: ${" ".repeat(300_000)}x\n\n`;
-  const found = readLog(`${deep}\n${warnings}${blank}`, { main: "main.tex", relative: () => null });
-  expect(found.map((p) => p.message)).toEqual(["Same", "x"]);
+  // Not a line break for TeX, but for a pattern.
+  const breaks = ["\u2028", "\r"].map((b) => `LaTeX Warning: y\n${" ".repeat(300_000)}z${b}\n\n`);
+  const found = readLog(`${deep}\n${warnings}${blank}${breaks.join("")}`, {
+    main: "main.tex",
+    relative: () => null,
+  });
+  expect(found.map((p) => p.message)).toEqual(["Same", "x", "y z"]);
   expect(performance.now() - start).toBeLessThan(5_000);
 });
