@@ -21,7 +21,9 @@ export class Texlab extends LanguageServer {
     super(o, {
       name: "texlab",
       languageId: (file) => (extension(file) === "bib" ? "bibtex" : "latex"),
-      command: sandbox(Texlab.at(o.paths), [], { read: [o.root, Texlab.at(o.paths)] }),
+      command: sandbox(o.paths, Texlab.at(o.paths), [], {
+        read: [o.root, Texlab.at(o.paths)],
+      }),
       env: { ...toolEnv(o.paths), HOME: "/nonexistent" },
       configuration: (section) => (section === "texlab" ? settings : null),
     });

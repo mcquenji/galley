@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -181,6 +183,17 @@ describe.skipIf(!found).concurrent("compiling", () => {
     expect(await made()).toBeGreaterThan(first);
   });
 
+  test("someone's own PDF next to a figure stays as it is", async () => {
+    const p = await project({
+      "main.tex": doc(show("./one.pdf"), "\\usepackage{graphicx}"),
+      "one.typ": "Drawn",
+      "one.pdf": "mine",
+    });
+    expect(await text((await latex.render("pdf", p)).files[0])).toContain("Drawn");
+    expect(await readFile(path.join(p.root, "one.pdf"), "utf8")).toBe("mine");
+    expect((await readdir(p.root)).sort()).toEqual(["main.tex", "one.pdf", "one.typ"]);
+  });
+
   test("mistakes in a figure are shown there, and only once", async () => {
     const r = await latex.render(
       "pdf",
@@ -265,6 +278,47 @@ tex.print("done")`;
     await expect(readFile(p2())).rejects.toThrow();
   });
   const p2 = () => path.join(dataDir, "written-by-lua");
+
+  test("a document can't make the server follow a link", async () => {
+    // Once TeX is done with its files, the server reads them, without a sandbox.
+    const link = `\\directlua{luatexbase.add_to_callback("wrapup_run", function()
+      os.remove("main.pdf") lfs.link("${secret}", tex.jobname .. ".pdf", true)
+      local out = os.getenv("TMPDIR"):gsub("/.tmp$", "")
+      os.remove(out .. "/main.pdf") lfs.link("${secret}", out .. "/main.pdf", true)
+      lfs.link("${secret}", out .. "/main.blg", true)
+    end, "x")}`;
+    const p = await project({ "main.tex": `% !TEX program = lualatex\n${doc(`Hi ${link}`)}` });
+    const out = path.join(dataDir, "tmp", "links");
+    await mkdir(out);
+    await latex.build({ ...p, out });
+    const made = await readdir(out, { recursive: true, withFileTypes: true });
+    expect(made.map((e) => e.name)).toContain("main.log");
+    expect(made.filter((e) => e.isSymbolicLink()).map((e) => e.name)).toEqual([]);
+  });
+
+  test("a document can't reach the network", async () => {
+    let asked = 0;
+    const server = createServer((_, res) => {
+      asked++;
+      res.end("@book{x, title={Fetched}, author={A}, year={2000}}");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const url = `http://127.0.0.1:${port}/x.bib`;
+      const p = await project({
+        "main.tex": doc(
+          "Hi \\cite{x}\\printbibliography",
+          `\\usepackage{biblatex}\\addbibresource[location=remote]{${url}}`,
+        ),
+      });
+      const r = await latex.render("pdf", p);
+      expect(await text(r.files[0])).not.toContain("Fetched");
+      expect(asked).toBe(0);
+    } finally {
+      server.close();
+    }
+  });
 
   test("names that a shell would run are refused", async () => {
     for (const name of ["$(touch x).tex", "-pdflatex=x.tex", "a`b`.tex", "a;b.tex"]) {

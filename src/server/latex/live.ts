@@ -42,7 +42,8 @@ export class LivePreview {
   private current: Target | null = null;
   private running = false;
   private stopped = false;
-  private file: string | null = null;
+  /** The PDF, and the folder that it was made in. */
+  private result: { pdf: string; root: string } | null = null;
   private pages: Buffer | null = null;
   private outdated = false;
   private timer: NodeJS.Timeout | undefined;
@@ -70,8 +71,11 @@ export class LivePreview {
         try {
           await this.once(target);
         } catch (err) {
+          if (this.stopped) return;
           if (err instanceof CompileError)
-            this.failed([{ path: target.main, line: 0, severity: "error", message: err.message }]);
+            this.failed(target, [
+              { path: target.main, line: 0, severity: "error", message: err.message },
+            ]);
           else {
             // The server has too much to do, or a file was just being replaced.
             this.o.log.warn({ err }, "compiling the preview failed, trying again");
@@ -83,7 +87,8 @@ export class LivePreview {
       }
     } finally {
       this.running = false;
-      if (!this.stopped) this.tell();
+      if (this.stopped) await this.clean();
+      else this.tell();
     }
   }
 
@@ -97,23 +102,30 @@ export class LivePreview {
     const { pdf, problems } = await latex.runner.slot(() =>
       latex.build({ ...target, root, out, figures }),
     );
-    if (this.stopped) return this.clean();
+    if (this.stopped || this.isOver(target)) return;
     if (!pdf) {
       // Half-written auxiliary files would break the next run, too.
       await rm(out, { recursive: true, force: true });
-      return this.failed(problems);
+      return this.failed(target, problems);
     }
-    this.file = pdf;
-    this.outdated = false;
     const pages = await readFile(pdf);
+    if (this.stopped || this.isOver(target)) return;
+    this.result = { pdf, root: figures.root ?? root };
+    this.outdated = false;
     const same = this.pages?.equals(pages);
     this.pages = pages;
     this.o.onProblems(problems);
     if (!same) for (const ws of this.viewers.keys()) ws.send(pages);
   }
 
-  private failed(problems: Problem[]) {
-    this.file = null;
+  /** Another document was chosen in the meantime, so nobody wants to see this one. */
+  private isOver(target: Target) {
+    return this.wanted !== null && this.wanted.main !== target.main;
+  }
+
+  private failed(target: Target, problems: Problem[]) {
+    if (this.isOver(target)) return;
+    this.result = null;
     this.outdated = true;
     this.o.onProblems(problems);
   }
@@ -146,30 +158,29 @@ export class LivePreview {
   }
 
   private async clicked(connection: string, message: string) {
-    if (message.length > 1_000 || !this.file) return;
+    if (message.length > 1_000 || !this.result) return;
     const m = JSON.parse(message) as Record<string, unknown>;
     const [page, x, y] = [m.page, m.x, m.y].map(Number);
     if (!page || !Number.isInteger(page) || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const at = { page, x: x ?? 0, y: y ?? 0 };
-    const place = await sourceAt(this.o.latex, { pdf: this.file, root: this.o.root }, at);
+    const place = await sourceAt(this.o.latex, this.result, at);
     if (place)
       this.o.onSource(connection, { ...place, word: typeof m.word === "string" ? m.word : "" });
   }
 
   /** Scrolls the preview of one person to a place in the source. */
   async reveal(connection: string, file: string, line: number) {
-    const { root, latex } = this.o;
-    if (!this.file) return;
-    const place = await placeOf(latex, { pdf: this.file, root }, file, line);
+    if (!this.result) return;
+    const place = await placeOf(this.o.latex, this.result, file, line);
     if (!place) return;
     for (const [ws, c] of this.viewers) if (c === connection) ws.send(JSON.stringify(place));
   }
 
   /** The first page as a picture. Null if there is none that is up to date. */
   async picture(ppi: number) {
-    if (!this.file || !this.current || this.running) return null;
+    if (!this.result || !this.current || this.running) return null;
     const { latex } = this.o;
-    const pdf = this.file;
+    const { pdf } = this.result;
     const source = path.join(this.o.root, this.current.main);
     return latex.runner.slot(async () => ({
       files: await latex.draw("png", pdf, [[1, 1]], ppi),
@@ -182,7 +193,8 @@ export class LivePreview {
     clearTimeout(this.timer);
     for (const ws of this.viewers.keys()) ws.close(1012, "restarting");
     this.viewers.clear();
-    await this.clean();
+    // A run that is under way would only make the folders again. It cleans up at its end.
+    if (!this.running) await this.clean();
   }
 
   private async clean() {
