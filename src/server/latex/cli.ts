@@ -3,7 +3,6 @@ import { cp, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs
 import path from "node:path";
 import { programOf, titleOf } from "../../shared/latex.js";
 import type { Logger } from "../logger.js";
-import { offlineFile } from "../tools/offline.js";
 import {
   type Compiled,
   CompileError,
@@ -18,6 +17,7 @@ import {
   TOO_LARGE,
   type ToolPaths,
 } from "../tools/runner.js";
+import { filterFile } from "../tools/syscalls.js";
 import { checkPictures, type TypstCli } from "../typst/cli.js";
 import { type Drawn, FigureFolder, NO_FIGURES } from "./figures.js";
 import { describe, type Problem, readBibliographyLog, readLog } from "./log.js";
@@ -101,7 +101,7 @@ export class LatexCli implements Engine {
     const cat = async (file: string) =>
       (await this.sandboxed("cat", [file], { cwd: at("in"), read: [at("in")] })).stdout;
     // latexmk is written in Perl, so it is there.
-    const connect = ["-e", 'print socket(S, 2, 1, 0) ? "open" : "closed"'];
+    const denied = ["-e", 'print socket(S, 2, 1, 0) || utime(1, 1, "file") ? "open" : "closed"'];
     try {
       for (const name of ["in", "outside"]) {
         await mkdir(at(name));
@@ -111,7 +111,7 @@ export class LatexCli implements Engine {
         (await cat(path.join(at("in"), "file"))) === "in" &&
         (await cat(path.join(at("outside"), "file"))) === "" &&
         (await cat(`/proc/${process.pid}/environ`)) === "" &&
-        (await this.sandboxed("perl", connect, { cwd: at("in") })).stdout === "closed"
+        (await this.sandboxed("perl", denied, { cwd: at("in") })).stdout === "closed"
       );
     } catch {
       return false;
@@ -373,7 +373,7 @@ export class LatexCli implements Engine {
   }
 }
 
-const MAX_LOG = 16 * 1024 * 1024;
+const MAX_LOG = 4 * 1024 * 1024;
 
 /** The end of a log, which says how it went. A document can write as much into it as it likes. */
 async function lastPart(file: string) {
@@ -404,7 +404,7 @@ export function sandbox(
     [
       "--no-new-privs",
       "--seccomp-filter",
-      offlineFile(paths),
+      filterFile(paths),
       "--landlock-access",
       "fs",
       ...SYSTEM.filter((d) => existsSync(d)).flatMap((d) =>

@@ -10,6 +10,8 @@ export interface Problem {
 }
 
 const MAX_PROBLEMS = 200;
+/** Of brackets inside of brackets. */
+const MAX_DEPTH = 1_000;
 /** Lines that stick out less than this are hard to see. In points. */
 const OVERFULL = 5;
 
@@ -35,25 +37,28 @@ export function readLog(
     out.push(p);
   };
   const lines = log.split(/\r?\n/);
-  /** Null is a file outside of the project, and undefined a bracket that is none at all. */
-  const stack: (string | null | undefined)[] = [];
-  /** The file being read, or the one that asked for it if it is not part of the project. */
-  const here = () => {
-    for (const f of stack.toReversed()) if (f) return f;
-    return o.main;
-  };
-  const readingOwn = () => stack.findLast((f) => f !== undefined) != null;
+  /** For each open bracket: the file being read, or the one that asked for it if it isn't ours. */
+  const stack: { file: string; isOwn: boolean }[] = [];
+  /** Brackets on top of the ones that are kept. A document can open as many as it likes. */
+  let deeper = 0;
+  const now = () => stack.at(-1) ?? { file: o.main, isOwn: false };
   const track = (line: string) => {
     for (const m of line.matchAll(/\("([^"]+)"|\(((?:\.{1,2}\/|\/)?[^\s(){}"]+\.\w+)|[()]/g)) {
-      if (m[0] === ")") stack.pop();
+      if (m[0] === ")") {
+        if (deeper) deeper--;
+        else stack.pop();
+      } else if (stack.length >= MAX_DEPTH) deeper++;
       else {
         const file = m[1] ?? m[2];
-        stack.push(file ? o.relative(file) : undefined);
+        const own = file && o.relative(file);
+        // A bracket without a file changes nothing.
+        if (own) stack.push({ file: own, isOwn: true });
+        else stack.push(file ? { file: now().file, isOwn: false } : now());
       }
     }
   };
 
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length && out.length < MAX_PROBLEMS; i++) {
     const line = lines[i] ?? "";
     const error = /^((?:\.{1,2}\/|\/)?[^:]*\.\w+):(\d+): (.+)$/.exec(line);
     const bare = error ? null : /^! (.+)$/.exec(line);
@@ -79,8 +84,8 @@ export function readLog(
         message = `Undefined control sequence: ${name}`;
       const file = error?.[1] ? o.relative(error[1]) : null;
       add({
-        path: file ?? here(),
-        line: file || (bare && readingOwn()) ? Math.max(0, line - 1) : 0,
+        path: file ?? now().file,
+        line: file || (bare && now().isOwn) ? Math.max(0, line - 1) : 0,
         severity: "error",
         message,
       });
@@ -99,14 +104,12 @@ export function readLog(
         text += ` ${more[1]}`;
         i++;
       }
-      const at = /\s*on input line (\d+)\.?/.exec(text);
-      const message = text
-        .replace(at?.[0] ?? "", "")
-        .replace(/\s+/g, " ")
-        .trim();
+      text = text.replace(/\s+/g, " ");
+      const at = / ?on input line (\d+)\.?/.exec(text);
+      const message = text.replace(at?.[0] ?? "", "").trim();
       add({
-        path: here(),
-        line: at && readingOwn() ? Number(at[1]) - 1 : 0,
+        path: now().file,
+        line: at && now().isOwn ? Number(at[1]) - 1 : 0,
         severity: "warning",
         message: warning[1] && !NOISE.test(message) ? `${warning[1]}: ${message}` : message,
       });
@@ -117,8 +120,8 @@ export function readLog(
     if (box) {
       if (Number(box[1]) > OVERFULL)
         add({
-          path: here(),
-          line: readingOwn() ? Number(box[2]) - 1 : 0,
+          path: now().file,
+          line: now().isOwn ? Number(box[2]) - 1 : 0,
           severity: "warning",
           message: `Sticks out into the margin by ${Math.round(Number(box[1]))} pt.`,
         });
@@ -136,9 +139,10 @@ export function readLog(
 /** Errors of BibTeX and Biber. What they did not find, LaTeX reports by itself. */
 export function readBibliographyLog(log: string, bibs: string[], main: string): Problem[] {
   const out: Problem[] = [];
-  const find = (name: string) =>
-    bibs.find((b) => path.basename(b) === path.basename(name).replace(/_\d+\.utf8$/, ""));
+  const byName = new Map(bibs.toReversed().map((b) => [path.basename(b), b]));
+  const find = (name: string) => byName.get(path.basename(name).replace(/_\d+\.utf8$/, ""));
   for (const line of log.split(/\r?\n/)) {
+    if (out.length >= MAX_PROBLEMS) break;
     const biber = /\bERROR - (.+)$/.exec(line)?.[1];
     if (biber) {
       const at = /^BibTeX subsystem: (\S+), line (\d+), (.+)$/.exec(biber);

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { UserError } from "../errors.js";
-import { offlineFile, offlineFilter } from "./offline.js";
+import { filterFile, syscallFilter } from "./syscalls.js";
 
 export interface ToolPaths {
   toolsDir: string;
@@ -117,7 +117,7 @@ export class Runner {
   async init() {
     for (const dir of ["home", "cache", "work", "tmp"])
       await mkdir(path.join(this.paths.dataDir, dir), { recursive: true });
-    await writeFile(offlineFile(this.paths), offlineFilter());
+    await writeFile(filterFile(this.paths), syscallFilter());
   }
 
   tempDir() {

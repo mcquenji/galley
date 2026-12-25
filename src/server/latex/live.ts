@@ -56,6 +56,11 @@ export class LivePreview {
 
   /** Compiles now, or right after the run that is under way. */
   request(target: Target) {
+    const last = this.wanted ?? this.current;
+    if (last && last.main !== target.main) {
+      this.pages = null;
+      this.result = null;
+    }
     this.wanted = target;
     if (!this.running && !this.stopped) void this.run();
   }
